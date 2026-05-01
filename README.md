@@ -1,0 +1,303 @@
+# The Debater
+
+**Transform WhatsApp group debates into voiced audio experiences — powered by local AI.**
+
+The Debater takes your exported WhatsApp group chats, intelligently segments them by date and topic, cleans up the text, and generates natural multi-speaker audio where each participant has their own cloned voice. Everything runs locally on your machine — your conversations never leave your computer.
+
+---
+
+## What It Does
+
+1. **Upload & Parse** — Drop in a WhatsApp chat export (`.txt`). The app parses every message, groups them by date, and shows you a clean dashboard with message counts and top contributors per day.
+
+2. **Detect Topics** — Select one or more dates and hit "Detect Topics." A local LLM (via Ollama) reads through the conversation and identifies distinct debate topics, the speakers involved, and a brief summary of each.
+
+3. **Clone Voices** — In the Voice Lab, upload a 10–20 second audio clip of each speaker. The app clones their voice using XTTS v2 or StyleTTS2, so the generated debate audio actually sounds like the real people.
+
+4. **Generate Debate Audio** — Pick your dates, topics, LLM, and TTS engine. The app cleans up typos and slang via the LLM, builds a natural script with an introduction narration ("The following debate is between X and Y. The topic is Z."), then synthesizes each speaker's lines with their cloned voice and stitches it all together into a single audio file.
+
+---
+
+## Beyond Debates — Other Use Cases
+
+The Debater's architecture is general-purpose. Here are some ways it can be repurposed:
+
+| Use Case | How |
+|---|---|
+| **Podcast from group chats** | Upload any group chat, pick interesting days, generate an audio episode |
+| **Meeting minutes narrator** | Export a work group chat, detect agenda topics, generate a voiced summary |
+| **Audiobook from conversations** | Turn long text conversations into listenable content with distinct character voices |
+| **Language learning** | Feed chats in a foreign language, generate audio to practice listening comprehension |
+| **Accessibility** | Convert text-heavy group discussions into audio for visually impaired users |
+| **Content creation** | Turn real conversations into audio sketches or commentary with cloned voices |
+
+---
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                   React Frontend (Vite)                 │
+│  ┌──────────┐  ┌───────────┐  ┌──────────────────────┐ │
+│  │Dashboard │  │ Voice Lab │  │      Generate        │ │
+│  │          │  │           │  │                      │ │
+│  │ Upload   │  │ Clone     │  │ Select → Detect →    │ │
+│  │ Browse   │  │ Preview   │  │ Configure → Play     │ │
+│  │ Detect   │  │ Manage    │  │                      │ │
+│  └──────────┘  └───────────┘  └──────────────────────┘ │
+└──────────────────────┬──────────────────────────────────┘
+                       │ HTTP / REST
+┌──────────────────────▼──────────────────────────────────┐
+│                 FastAPI Backend (Python)                 │
+│  ┌────────┐ ┌────────┐ ┌────────┐ ┌─────────────────┐  │
+│  │ Parser │ │ Ollama │ │  TTS   │ │ Audio Stitcher  │  │
+│  │        │ │ Client │ │ Engine │ │                 │  │
+│  └───┬────┘ └───┬────┘ └───┬────┘ └────────┬────────┘  │
+│      │          │          │               │            │
+│      ▼          ▼          ▼               ▼            │
+│  ┌────────┐ ┌────────┐ ┌──────────────────────────┐    │
+│  │ SQLite │ │ Ollama │ │   XTTS v2 / StyleTTS2    │    │
+│  │   DB   │ │ :11434 │ │       (Local GPU)        │    │
+│  └────────┘ └────────┘ └──────────────────────────┘    │
+└─────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Prerequisites
+
+| Requirement | Version | Notes |
+|---|---|---|
+| Python | 3.10+ | 3.11 recommended |
+| Node.js | 18+ | For the React frontend |
+| Ollama | Latest | Must be installed and running with at least one model pulled |
+| NVIDIA GPU | 8GB+ VRAM | Required for TTS models (CUDA) |
+| CUDA Toolkit | 11.8+ | Must match your PyTorch installation |
+
+### GPU VRAM Guidelines
+
+| VRAM | What You Can Run |
+|---|---|
+| 8 GB | 7B LLM (quantized) + XTTS v2 — not simultaneously |
+| 12–16 GB | 7B LLM + XTTS v2 comfortably |
+| 24 GB | 13B+ LLM + XTTS v2 + StyleTTS2 concurrently |
+
+---
+
+## Installation
+
+### 1. Clone the repository
+
+```bash
+git clone <your-repo-url> the_debater
+cd the_debater
+```
+
+### 2. Set up the backend
+
+```bash
+cd backend
+python -m venv .venv
+
+# Windows
+.venv\Scripts\activate
+
+# Linux/macOS
+source .venv/bin/activate
+
+# Install PyTorch with CUDA first (adjust cu121 to match your CUDA version)
+pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu121
+
+# Then install the rest
+pip install -r requirements.txt
+```
+
+### 3. Set up the frontend
+
+```bash
+cd frontend
+npm install
+```
+
+### 4. Ensure Ollama is running
+
+```bash
+# Pull a model if you haven't already
+ollama pull llama3.1
+
+# Ollama should be running on http://localhost:11434
+ollama serve
+```
+
+### 5. Start the app
+
+**Windows (recommended):**
+```bash
+start.bat
+```
+
+**Manual start:**
+```bash
+# Terminal 1 — Backend
+cd backend
+.venv\Scripts\activate
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+# Terminal 2 — Frontend
+cd frontend
+npm run dev
+```
+
+Then open **http://localhost:3000** in your browser.
+
+---
+
+## Installing Voice Models
+
+Both TTS models are downloaded automatically the first time you use them, but you can also pre-load them from the Generate page by clicking "Load Model" next to each engine.
+
+### XTTS v2 (Coqui)
+
+Installed via the `TTS` Python package (already in `requirements.txt`). The model weights (~1.8 GB) are downloaded automatically on first use to your local cache (`~/.local/share/tts/`). To pre-download manually:
+
+```bash
+cd backend
+.venv\Scripts\activate
+python -c "from TTS.api import TTS; TTS('tts_models/multilingual/multi-dataset/xtts_v2')"
+```
+
+### StyleTTS2
+
+Installed via the `styletts2` Python package (already in `requirements.txt`). The default **LibriTTS** checkpoint and helper weights (ASR, F0, PLBERT) are cached under `%USERPROFILE%\.cache\cached_path\` on first use. To pre-download without loading the full model into VRAM:
+
+```bash
+cd backend
+.venv\Scripts\activate
+python scripts\prefetch_styletts2.py
+```
+
+(The pip package uses the LibriTTS pretrained weights from [yl4579/StyleTTS2-LibriTTS](https://huggingface.co/yl4579/StyleTTS2-LibriTTS), not the single-speaker LJSpeech training checkpoint.)
+
+### Loading Models in the App
+
+Go to the **Generate** tab. In Step 3 ("Configure & Generate"), you'll see the status of each TTS engine. Click **Load Model** to download and initialize the engine. A green checkmark indicates the model is loaded and ready.
+
+---
+
+## How to Export a WhatsApp Chat
+
+1. Open the WhatsApp group chat
+2. Tap the three dots (⋮) → **More** → **Export chat**
+3. Choose **Without media**
+4. Save the `.txt` file
+5. Upload it in The Debater's Dashboard
+
+---
+
+## Technical Details
+
+### Chat Parser
+
+The parser supports both common WhatsApp export formats:
+
+- **12-hour:** `[1/15/26, 3:45 PM] John: message text`
+- **24-hour:** `15/01/2026, 15:45 - John: message text`
+
+It automatically filters out system messages (joins, leaves, media omitted, encryption notices) and handles multi-line messages. Messages are stored in SQLite, indexed by date for fast retrieval.
+
+### Topic Detection
+
+When you select dates and click "Detect Topics," the selected messages are sent to your chosen Ollama model with a system prompt that instructs it to identify distinct debate topics. The LLM returns structured JSON with topic titles, summaries, involved speakers, and estimated message counts. Chat text is truncated at 12,000 characters to stay within context windows.
+
+### Script Cleaning
+
+Before TTS synthesis, the raw chat messages are sent through the LLM again with a script-editing prompt. This pass fixes typos, expands abbreviations (brb → be right back, imo → in my opinion), removes emojis and links, and reformats the text for natural speech — while preserving the original meaning and tone.
+
+### Voice Cloning (XTTS v2)
+
+XTTS v2 from Coqui TTS uses a short reference audio clip (10–20 seconds) to extract speaker embeddings. These embeddings capture vocal characteristics — pitch, timbre, speaking pace — and apply them to synthesized speech. The model supports multilingual output and runs on CUDA GPUs.
+
+### Voice Cloning (StyleTTS2)
+
+StyleTTS2 uses a diffusion-based approach with style transfer. It takes a reference audio clip and transfers the speaking style to generated text. It tends to produce more expressive output but may require more VRAM. Both engines are interchangeable — you can pick which engine to use per voice profile.
+
+### Audio Pipeline
+
+1. An intro narration is generated: *"The following debate is between X and Y. The topic is Z."*
+2. Each speaker turn is synthesized individually using the assigned voice profile
+3. Segments are stitched with 0.5-second pauses between turns
+4. The final output is a single WAV file served via the `/audio/` endpoint
+
+### API Endpoints
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/api/chats/upload` | POST | Upload and parse a WhatsApp .txt export |
+| `/api/chats/` | GET | List all uploaded chats |
+| `/api/chats/{id}/dates` | GET | Get date summaries for a chat |
+| `/api/chats/{id}/messages` | GET | Get messages, optionally filtered by date |
+| `/api/topics/detect` | POST | Detect debate topics in selected dates |
+| `/api/voices/` | GET/POST | List or create voice profiles |
+| `/api/voices/{id}/preview` | POST | Preview a cloned voice with sample text |
+| `/api/generate/` | POST | Generate full debate audio |
+| `/api/generate/history` | GET | List previous generations |
+| `/api/models/` | GET | List available Ollama models and TTS engines |
+
+---
+
+## Project Structure
+
+```
+the_debater/
+├── backend/
+│   ├── app/
+│   │   ├── main.py              # FastAPI app with CORS and static file serving
+│   │   ├── config.py            # Paths, database URL, Ollama URL
+│   │   ├── database.py          # Async SQLAlchemy engine and session
+│   │   ├── models.py            # ORM models (Chat, Message, VoiceProfile, etc.)
+│   │   ├── schemas.py           # Pydantic request/response models
+│   │   ├── parser.py            # WhatsApp chat parser (dual format)
+│   │   ├── routers/
+│   │   │   ├── chats.py         # Chat upload and browsing endpoints
+│   │   │   ├── topics.py        # Topic detection endpoint
+│   │   │   ├── voices.py        # Voice profile CRUD
+│   │   │   ├── generate.py      # Audio generation pipeline
+│   │   │   └── models.py        # Available models listing
+│   │   └── services/
+│   │       ├── ollama.py        # Ollama HTTP client
+│   │       ├── tts_xtts.py      # XTTS v2 synthesis wrapper
+│   │       ├── tts_styletts.py  # StyleTTS2 synthesis wrapper
+│   │       └── audio.py         # Audio stitching and script parsing
+│   └── requirements.txt
+├── frontend/
+│   ├── src/
+│   │   ├── App.jsx              # Route definitions
+│   │   ├── main.jsx             # Entry point
+│   │   ├── api/client.js        # API client (Axios)
+│   │   ├── components/          # Reusable UI components
+│   │   └── pages/               # Dashboard, Voice Lab, Generate
+│   ├── index.html
+│   ├── package.json
+│   └── vite.config.js
+├── data/
+│   ├── voices/                  # Voice samples and metadata
+│   └── outputs/                 # Generated audio files
+├── README.md
+└── start.bat
+```
+
+---
+
+## Configuration
+
+Edit `backend/app/config.py` to change:
+
+- **`OLLAMA_BASE_URL`** — Default: `http://localhost:11434`. Change if Ollama runs on a different port.
+- **`DATA_DIR`** — Where voice samples and generated audio are stored.
+- **`DATABASE_URL`** — SQLite database location.
+
+---
+
+## License
+
+MIT

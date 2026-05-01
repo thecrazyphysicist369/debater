@@ -1,0 +1,71 @@
+from pydantic import BaseModel
+from datetime import datetime
+
+
+class DateSummary(BaseModel):
+    date: str
+    message_count: int
+    contributors: list[dict]
+
+
+class ChatUploadResponse(BaseModel):
+    chat_id: int
+    filename: str
+    total_messages: int
+    dates: list[DateSummary]
+
+
+class TopicDetectRequest(BaseModel):
+    chat_id: int
+    dates: list[str]
+    model: str = "llama3.1"
+
+
+class Topic(BaseModel):
+    title: str
+    summary: str
+    speakers: list[str]
+    message_count: int
+
+
+class TopicDetectResponse(BaseModel):
+    topics: list[Topic]
+
+
+class GenerateRequest(BaseModel):
+    chat_id: int
+    dates: list[str]
+    topics: list[str]
+    llm_model: str = "llama3.1"
+    tts_engine: str = "xtts"
+
+
+class GenerateResponse(BaseModel):
+    audio_id: int
+    audio_url: str
+    title: str
+    duration_seconds: float
+
+
+class VoiceProfileCreate(BaseModel):
+    name: str
+    engine: str = "xtts"
+
+
+class VoiceProfileResponse(BaseModel):
+    id: int
+    name: str
+    engine: str
+    sample_path: str
+    created_at: datetime
+
+
+class OllamaModel(BaseModel):
+    name: str
+    size: str
+    modified_at: str
+
+
+class ModelListResponse(BaseModel):
+    ollama_models: list[OllamaModel]
+    tts_engines: list[str]

@@ -1,0 +1,26 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+sqlalchemy>=2.0.0
+aiosqlite>=0.20.0
+python-multipart>=0.0.12
+httpx>=0.27.0
+pydantic>=2.0.0
+pydub>=0.25.1
+numpy>=1.26.0
+soundfile>=0.12.0
+librosa>=0.10.0
+
+# PyTorch - install separately with CUDA support first:
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu121
+# Then install the TTS packages:
+
+# XTTS v2 (maintained fork of Coqui TTS)
+coqui-tts>=0.27.0
+
+# StyleTTS2
+styletts2>=0.1.6
+
+# Pin these to keep both TTS engines compatible:
+transformers>=4.57.0,<5.0.0
+huggingface-hub>=0.34.0,<1.0
+tokenizers>=0.22.0,<0.23.0
