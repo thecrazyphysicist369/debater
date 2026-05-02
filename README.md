@@ -89,8 +89,8 @@ The Debater's architecture is general-purpose. Here are some ways it can be repu
 ### 1. Clone the repository
 
 ```bash
-git clone <your-repo-url> the_debater
-cd the_debater
+git clone https://github.com/thecrazyphysicist369/debater.git
+cd debater
 ```
 
 ### 2. Set up the backend
@@ -105,12 +105,31 @@ python -m venv .venv
 # Linux/macOS
 source .venv/bin/activate
 
-# Install PyTorch with CUDA first (adjust cu121 to match your CUDA version)
-pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu121
+# Install PyTorch with CUDA first. Use cu128 for NVIDIA RTX 40/50 series (Blackwell sm_120).
+# Older GPUs may use cu121. After changing PyTorch, reinstall: pip install -r requirements.txt
+pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+
+# Windows shortcuts from repo root:
+#   scripts\install_torch_cu128.bat        — stable cu128 wheels
+#   scripts\install_torch_nightly_cu128.bat — if logs still say "no kernel image" (newer GPU arch)
 
 # Then install the rest
 pip install -r requirements.txt
 ```
+
+**If runtime logs show `torch.cuda.incompatible` or `no kernel image is available`:** your installed PyTorch was built without CUDA kernels for your GPU (typical with **cu121** wheels on **RTX 50-series**). Run `scripts\install_torch_cu128.bat`, restart the backend, and confirm with:
+
+`python -c "import torch; x=torch.ones(1,device='cuda'); print(float(x*2))"` (should print `2.0`).
+
+**After upgrading to PyTorch 2.9+,** Coqui may require `torchcodec`: run `pip install "coqui-tts[codec]"` in `backend\.venv` (already reflected in `requirements.txt` as `coqui-tts[codec]`).
+
+**Windows + TorchCodec (`Could not load libtorchcodec` / FFmpeg):** TorchCodec’s DLLs need a **shared** FFmpeg build (DLLs like `avcodec-*.dll`), not only `ffmpeg.exe`. Install FFmpeg **Shared** and restart your terminal so `PATH` updates:
+
+```bash
+scripts\setup_ffmpeg_shared.bat
+```
+
+Or: `winget install -e --id Gyan.FFmpeg.Shared`. Optionally set `DEBATER_FFMPEG_BIN` to the folder that contains those DLLs (usually `...\bin`). Match PyTorch CUDA when reinstalling TorchCodec: `pip install --upgrade torchcodec --index-url https://download.pytorch.org/whl/cu128`.
 
 ### 3. Set up the frontend
 
@@ -149,6 +168,23 @@ npm run dev
 ```
 
 Then open **http://localhost:3000** in your browser.
+
+---
+
+## Local data (not in Git)
+
+These paths are listed in `.gitignore` so uploads, voice clones, models, and your database stay on your machine and are never pushed:
+
+| Path | What it is |
+|------|------------|
+| `chats/` | Optional folder for WhatsApp export `.txt` copies you keep next to the repo |
+| `voice_samples/` | Optional folder for raw recording clips (e.g. before uploading in Voice Lab) |
+| `voice-models/` | Large downloaded TTS checkpoints if you use `setup_models.bat` or Hugging Face caches under this tree |
+| `data/voices/` | Voice Lab profiles (normalized WAV + metadata per speaker) |
+| `data/outputs/` | Generated debate audio files |
+| `data/debater.db` | Local SQLite database (chats, messages, topics metadata) |
+
+After a fresh `git clone`, run the app once; these directories are created as needed. To **pre-download** voice models into `voice-models/` without loading them in VRAM, run **`setup_models.bat`** from the project root (Windows).
 
 ---
 

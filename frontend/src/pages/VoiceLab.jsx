@@ -3,7 +3,7 @@ import { Plus, Mic, AlertCircle } from "lucide-react";
 import VoiceCard from "../components/VoiceCard";
 import AudioPlayer from "../components/AudioPlayer";
 import ModelSelector from "../components/ModelSelector";
-import { listVoices, createVoice, deleteVoice, previewVoice } from "../api/client";
+import { listVoices, createVoice, deleteVoice, previewVoice, VOICE_PREVIEW_TEXT } from "../api/client";
 
 export default function VoiceLab() {
   const [voices, setVoices] = useState([]);
@@ -54,7 +54,7 @@ export default function VoiceLab() {
 
   async function handlePreview(voiceId) {
     try {
-      const result = await previewVoice(voiceId, "Hello, this is a preview of my cloned voice.");
+      const result = await previewVoice(voiceId, VOICE_PREVIEW_TEXT);
       setPreviewUrl(result.audio_url);
     } catch (err) {
       setError(err.response?.data?.detail || "Preview failed. Is the TTS model loaded?");
@@ -129,7 +129,7 @@ export default function VoiceLab() {
 
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
-              Voice Sample (10-20 seconds, .wav or .mp3)
+              Voice Sample (10-20 seconds; wav, mp3, ogg, opus, m4a, webm, mp4, mpeg…)
             </label>
             <div className="rounded-xl border-2 border-dashed p-6 text-center cursor-pointer transition-colors"
               style={{ borderColor: "var(--color-border)", backgroundColor: "var(--color-bg-input)" }}
@@ -137,7 +137,7 @@ export default function VoiceLab() {
               <input
                 ref={fileRef}
                 type="file"
-                accept=".wav,.mp3,.ogg,.m4a"
+                accept=".wav,.mp3,.ogg,.opus,.m4a,.aac,.webm,.mp4,.mpeg,.mpg"
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
                 className="hidden"
               />

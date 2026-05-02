@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
 
 
@@ -38,6 +38,10 @@ class GenerateRequest(BaseModel):
     topics: list[str]
     llm_model: str = "llama3.1"
     tts_engine: str = "xtts"
+    speaker_voice_map: dict[str, int] | None = Field(
+        default=None,
+        description="Maps chat speaker name to voice profile id (explicit assignments from Generate tab).",
+    )
 
 
 class GenerateResponse(BaseModel):

@@ -1,8 +1,11 @@
 import asyncio
+import os
+from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from ..services import ollama
 from ..services import tts_xtts, tts_styletts
 from ..schemas import ModelListResponse, OllamaModel
+from ..services.runtime_log import log_event, get_events, clear_events
 
 router = APIRouter()
 
@@ -44,15 +47,61 @@ async def tts_status():
 async def load_tts_model(engine: str):
     if engine == "xtts":
         if not tts_xtts.is_available():
-            raise HTTPException(status_code=400, detail="TTS package not installed. Run: pip install TTS")
+            raise HTTPException(status_code=400, detail="XTTS package not installed. Run: pip install coqui-tts")
+        log_event("model.load.start", "Loading XTTS model into GPU/CPU memory")
         loop = asyncio.get_event_loop()
-        await loop.run_in_executor(None, tts_xtts.preload)
-        return tts_xtts.get_status()
+        try:
+            await loop.run_in_executor(None, tts_xtts.preload)
+            log_event("model.load.done", "XTTS model loaded successfully")
+            return tts_xtts.get_status()
+        except Exception as e:
+            log_event("model.load.failed", f"XTTS load failed: {e}", level="error")
+            raise
     elif engine == "styletts2":
         if not tts_styletts.is_available():
             raise HTTPException(status_code=400, detail="styletts2 package not installed. Run: pip install styletts2")
+        log_event("model.load.start", "Loading StyleTTS2 model into GPU/CPU memory")
         loop = asyncio.get_event_loop()
-        await loop.run_in_executor(None, tts_styletts.preload)
-        return tts_styletts.get_status()
+        try:
+            await loop.run_in_executor(None, tts_styletts.preload)
+            log_event("model.load.done", "StyleTTS2 model loaded successfully")
+            return tts_styletts.get_status()
+        except Exception as e:
+            log_event("model.load.failed", f"StyleTTS2 load failed: {e}", level="error")
+            raise
     else:
         raise HTTPException(status_code=400, detail=f"Unknown engine: {engine}. Use 'xtts' or 'styletts2'")
+
+
+@router.get("/runtime-logs")
+async def runtime_logs(limit: int = 200):
+    return {"events": get_events(limit=limit)}
+
+
+@router.delete("/runtime-logs")
+async def clear_runtime_logs():
+    clear_events()
+    return {"status": "cleared"}
+
+
+@router.get("/tts/locations")
+async def tts_locations():
+    home = Path.home()
+    return {
+        "xtts": {
+            "likely_cache_dirs": [
+                str(home / ".local" / "share" / "tts"),
+                str(home / "AppData" / "Local" / "tts"),
+            ],
+            "env": {
+                "TTS_HOME": os.getenv("TTS_HOME"),
+                "XDG_DATA_HOME": os.getenv("XDG_DATA_HOME"),
+            },
+        },
+        "styletts2": {
+            "cache_dir": str(home / ".cache" / "cached_path"),
+            "env": {
+                "HF_HOME": os.getenv("HF_HOME"),
+            },
+        },
+    }
