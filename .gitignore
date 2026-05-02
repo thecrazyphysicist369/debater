@@ -1,4 +1,20 @@
-﻿chats/
+﻿# Chat exports you keep beside the project (optional)
+chats/
+
+# Raw voice sample folder at repo root (optional)
+voice_samples/
+
+# Downloaded TTS weights (XTTS / StyleTTS2 caches — multi‑GB)
+voice-models/
+
+# Runtime application data (created on first run)
+data/voices/
+data/outputs/
+data/debater.db
+
+# Scratch / temp audio at repo root
+tmp_voice.wav
+
 backend/.venv/
 frontend/node_modules/
 frontend/dist/

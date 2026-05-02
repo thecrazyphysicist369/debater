@@ -7,8 +7,22 @@ from sqlalchemy import select
 
 from ..database import get_db
 from ..models import VoiceProfile
-from ..config import VOICES_DIR
+from ..config import VOICES_DIR, DEFAULT_VOICE_PREVIEW_TEXT
 from ..schemas import VoiceProfileResponse
+from ..services.runtime_log import log_event
+
+ALLOWED_AUDIO_EXTENSIONS = {
+    ".wav",
+    ".mp3",
+    ".ogg",
+    ".opus",
+    ".m4a",
+    ".aac",
+    ".webm",
+    ".mp4",
+    ".mpeg",
+    ".mpg",
+}
 
 router = APIRouter()
 
@@ -20,6 +34,7 @@ async def create_voice(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
 ):
+    log_event("voice.upload.start", f"Voice upload started for '{name}' using engine '{engine}'")
     if engine not in ("xtts", "styletts2"):
         raise HTTPException(status_code=400, detail="Engine must be 'xtts' or 'styletts2'")
 
@@ -30,14 +45,62 @@ async def create_voice(
     voice_dir = VOICES_DIR / name
     voice_dir.mkdir(parents=True, exist_ok=True)
 
-    ext = os.path.splitext(file.filename)[1] or ".wav"
-    sample_path = voice_dir / f"sample{ext}"
+    ext = (os.path.splitext(file.filename)[1] or ".wav").lower()
+    if ext not in ALLOWED_AUDIO_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Unsupported voice sample format '{ext}'. "
+                "Use wav, mp3, ogg, opus, m4a, aac, webm, mp4, or mpeg/mpg."
+            ),
+        )
+    raw_path = voice_dir / f"raw{ext}"
+    sample_path = voice_dir / "sample.wav"
 
     content = await file.read()
-    with open(sample_path, "wb") as f:
+    with open(raw_path, "wb") as f:
         f.write(content)
+    log_event("voice.upload.saved", f"Saved raw voice sample to {raw_path}")
 
-    metadata = {"name": name, "engine": engine, "created_at": datetime.utcnow().isoformat()}
+    # Normalize all inputs to wav so XTTS/StyleTTS2 get a consistent format.
+    try:
+        if ext == ".wav":
+            with open(raw_path, "rb") as src, open(sample_path, "wb") as dst:
+                dst.write(src.read())
+        else:
+            from ..services.ffmpeg_audio import convert_audio_to_wav, get_ffmpeg_executable
+
+            ffmpeg_used = get_ffmpeg_executable()
+            log_event(
+                "voice.upload.ffmpeg",
+                f"Decoding with ffmpeg: {ffmpeg_used}",
+            )
+            convert_audio_to_wav(raw_path, sample_path)
+        log_event("voice.upload.converted", f"Normalized voice sample to {sample_path}")
+
+        from ..services.reference_audio import build_reference_wav_list
+
+        reference_wavs = build_reference_wav_list(voice_dir, sample_path)
+    except Exception as e:
+        log_event("voice.upload.failed", f"Failed to convert voice sample: {e}", level="error")
+        hint = str(e).strip()
+        if len(hint) > 400:
+            hint = hint[:400] + "…"
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Failed to decode or convert this audio file. "
+                "The backend uses ffmpeg from the `imageio-ffmpeg` package (no system PATH required). "
+                f"If this persists: {hint}"
+            ),
+        )
+
+    metadata = {
+        "name": name,
+        "engine": engine,
+        "created_at": datetime.utcnow().isoformat(),
+        "reference_wavs": reference_wavs,
+    }
     with open(voice_dir / "metadata.json", "w") as f:
         json.dump(metadata, f, indent=2)
 
@@ -50,6 +113,7 @@ async def create_voice(
     db.add(profile)
     await db.commit()
     await db.refresh(profile)
+    log_event("voice.upload.done", f"Voice profile '{name}' created successfully")
 
     return VoiceProfileResponse(
         id=profile.id,
@@ -103,7 +167,11 @@ async def delete_voice(voice_id: int, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/{voice_id}/preview")
-async def preview_voice(voice_id: int, text: str = Form("Hello, this is a voice preview."), db: AsyncSession = Depends(get_db)):
+async def preview_voice(
+    voice_id: int,
+    text: str = Form(DEFAULT_VOICE_PREVIEW_TEXT),
+    db: AsyncSession = Depends(get_db),
+):
     result = await db.execute(select(VoiceProfile).where(VoiceProfile.id == voice_id))
     profile = result.scalar_one_or_none()
     if not profile:
@@ -113,13 +181,25 @@ async def preview_voice(voice_id: int, text: str = Form("Hello, this is a voice 
     preview_path = str(OUTPUTS_DIR / f"preview_{profile.name}.wav")
 
     try:
+        log_event("voice.preview.start", f"Generating voice preview for '{profile.name}' with {profile.engine}")
         if profile.engine == "xtts":
             from ..services.tts_xtts import synthesize
             synthesize(text, profile.sample_path, preview_path)
         else:
             from ..services.tts_styletts import synthesize
-            synthesize(text, profile.sample_path, preview_path)
+            try:
+                synthesize(text, profile.sample_path, preview_path)
+            except Exception as style_err:
+                log_event(
+                    "voice.preview.fallback",
+                    f"StyleTTS2 failed for '{profile.name}', falling back to XTTS: {style_err}",
+                    level="warning",
+                )
+                from ..services.tts_xtts import synthesize as synthesize_xtts
+                synthesize_xtts(text, profile.sample_path, preview_path)
+        log_event("voice.preview.done", f"Voice preview generated for '{profile.name}'")
     except Exception as e:
+        log_event("voice.preview.failed", f"Preview failed for '{profile.name}': {e}", level="error")
         raise HTTPException(status_code=500, detail=f"TTS failed: {str(e)}")
 
     filename = os.path.basename(preview_path)

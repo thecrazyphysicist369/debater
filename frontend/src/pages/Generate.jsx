@@ -3,8 +3,16 @@ import { Play, Clock, Sparkles, History, AlertCircle, Loader, CheckCircle2, XCir
 import ModelSelector from "../components/ModelSelector";
 import AudioPlayer from "../components/AudioPlayer";
 import {
-  listChats, getChatDates, detectTopics, listModels, generateAudio, getGenerationHistory,
-  getTtsStatus, loadTtsModel,
+  listChats,
+  getChatDates,
+  detectTopics,
+  listModels,
+  generateAudio,
+  getGenerationHistory,
+  getTtsStatus,
+  loadTtsModel,
+  listVoices,
+  getChatSpeakers,
 } from "../api/client";
 
 export default function Generate() {
@@ -24,10 +32,38 @@ export default function Generate() {
   const [error, setError] = useState("");
   const [ttsStatus, setTtsStatus] = useState({ xtts: null, styletts2: null });
   const [loadingEngine, setLoadingEngine] = useState(null);
+  const [voiceProfiles, setVoiceProfiles] = useState([]);
+  const [chatSpeakers, setChatSpeakers] = useState([]);
+  const [speakerVoiceMap, setSpeakerVoiceMap] = useState({});
 
   useEffect(() => {
     loadInitial();
   }, []);
+
+  useEffect(() => {
+    listVoices()
+      .then(setVoiceProfiles)
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!activeChat || selectedDates.length === 0) {
+      setChatSpeakers([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const sp = await getChatSpeakers(activeChat, selectedDates);
+        if (!cancelled) setChatSpeakers(sp);
+      } catch {
+        if (!cancelled) setChatSpeakers([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChat, selectedDates]);
 
   async function loadInitial() {
     try {
@@ -65,6 +101,7 @@ export default function Generate() {
     setTopics([]);
     setSelectedTopics([]);
     setGeneratedAudio(null);
+    setSpeakerVoiceMap({});
     try {
       const d = await getChatDates(chatId);
       setDates(d);
@@ -103,7 +140,20 @@ export default function Generate() {
     setIsGenerating(true);
     setError("");
     try {
-      const result = await generateAudio(activeChat, selectedDates, selectedTopics, selectedLLM, ttsEngine);
+      const mapPayload = {};
+      for (const [name, vid] of Object.entries(speakerVoiceMap)) {
+        if (vid !== "" && vid != null && !Number.isNaN(Number(vid))) {
+          mapPayload[name] = Number(vid);
+        }
+      }
+      const result = await generateAudio(
+        activeChat,
+        selectedDates,
+        selectedTopics,
+        selectedLLM,
+        ttsEngine,
+        Object.keys(mapPayload).length ? mapPayload : undefined,
+      );
       setGeneratedAudio(result);
       const hist = await getGenerationHistory();
       setHistory(hist);
@@ -282,6 +332,53 @@ export default function Generate() {
             ]}
           />
         </div>
+
+        {chatSpeakers.length > 0 && (
+          <div className="space-y-3 rounded-xl border p-4"
+            style={{ backgroundColor: "var(--color-bg-input)", borderColor: "var(--color-border)" }}>
+            <p className="text-xs font-semibold" style={{ color: "var(--color-text-secondary)" }}>
+              Speaker → voice profile (from your selected dates)
+            </p>
+            {voiceProfiles.length === 0 ? (
+              <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+                No voice profiles yet. Add voices in Voice Lab, then assign them here.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {chatSpeakers.map((spName) => (
+                  <div key={spName} className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+                    <span className="text-sm font-medium min-w-[140px] truncate" style={{ color: "var(--color-text-primary)" }} title={spName}>
+                      {spName}
+                    </span>
+                    <select
+                      value={speakerVoiceMap[spName] ?? ""}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setSpeakerVoiceMap((prev) => ({
+                          ...prev,
+                          [spName]: v === "" ? "" : Number(v),
+                        }));
+                      }}
+                      className="flex-1 rounded-xl border px-3 py-2 text-sm outline-none max-w-md"
+                      style={{
+                        backgroundColor: "var(--color-bg-card)",
+                        borderColor: "var(--color-border)",
+                        color: "var(--color-text-primary)",
+                      }}
+                    >
+                      <option value="">Auto (match name to profile)</option>
+                      {voiceProfiles.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name} ({v.engine})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* TTS Model Status */}
         <div className="grid grid-cols-2 gap-3">

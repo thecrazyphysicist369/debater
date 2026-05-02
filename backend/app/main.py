@@ -3,6 +3,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from .services.win_ffmpeg_dlls import prepare_windows_ffmpeg_dlls
+
+prepare_windows_ffmpeg_dlls()
+
 from .database import init_db
 from .config import OUTPUTS_DIR, VOICES_DIR
 from .routers import chats, topics, voices, generate, models

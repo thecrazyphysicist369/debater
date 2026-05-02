@@ -11,6 +11,14 @@ export default defineConfig({
         target: "http://localhost:8000",
         changeOrigin: true,
       },
+      "/audio": {
+        target: "http://localhost:8000",
+        changeOrigin: true,
+      },
+      "/voice-samples": {
+        target: "http://localhost:8000",
+        changeOrigin: true,
+      },
     },
   },
 });

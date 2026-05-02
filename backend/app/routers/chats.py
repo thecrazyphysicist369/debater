@@ -1,5 +1,5 @@
 from datetime import datetime
-from fastapi import APIRouter, UploadFile, File, Depends, HTTPException
+from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -99,6 +99,26 @@ async def get_dates(chat_id: int, db: AsyncSession = Depends(get_db)):
         })
 
     return summaries
+
+
+@router.get("/{chat_id}/speakers")
+async def get_chat_speakers(
+    chat_id: int,
+    dates: list[str] | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Distinct speaker names for this chat; optionally restricted to selected dates."""
+    chat_exists = await db.execute(select(Chat.id).where(Chat.id == chat_id))
+    if chat_exists.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Chat not found")
+
+    stmt = select(Message.speaker).where(Message.chat_id == chat_id)
+    if dates:
+        stmt = stmt.where(Message.date_key.in_(dates))
+    stmt = stmt.distinct().order_by(Message.speaker)
+    result = await db.execute(stmt)
+    names = [row[0] for row in result.all() if row[0]]
+    return {"speakers": names}
 
 
 @router.get("/{chat_id}/messages")

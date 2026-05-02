@@ -1,9 +1,11 @@
-import torch
+import json
 import os
 import soundfile as sf
 import numpy as np
 from pathlib import Path
 from ..config import XTTS_MODEL_NAME
+from .runtime_log import log_event
+from .torch_device import resolve_torch_device
 
 _model = None
 _device = None
@@ -18,7 +20,7 @@ def get_status() -> dict:
         "loaded": _loaded,
         "loading": _loading,
         "error": _error,
-        "device": _device or ("cuda" if torch.cuda.is_available() else "cpu"),
+        "device": _device or resolve_torch_device(),
         "model": XTTS_MODEL_NAME,
     }
 
@@ -31,13 +33,20 @@ def _get_model():
     _loading = True
     _error = None
     try:
+        log_event("xtts.init", f"Initializing XTTS model: {XTTS_MODEL_NAME}")
+        # Prevent Coqui CPML prompt from calling input() in server process.
+        if os.environ.get("COQUI_TOS_AGREED") != "1":
+            os.environ["COQUI_TOS_AGREED"] = "1"
+            log_event("xtts.tos", "Set COQUI_TOS_AGREED=1 to avoid interactive TOS prompt")
         from TTS.api import TTS
-        _device = "cuda" if torch.cuda.is_available() else "cpu"
+        _device = resolve_torch_device()
         _model = TTS(XTTS_MODEL_NAME).to(_device)
         _loaded = True
+        log_event("xtts.ready", f"XTTS model ready on {_device}")
     except Exception as e:
         _error = str(e)
         _loaded = False
+        log_event("xtts.error", f"XTTS init failed: {e}", level="error")
         raise
     finally:
         _loading = False
@@ -58,14 +67,40 @@ def preload():
     _get_model()
 
 
+def _resolve_xtts_reference_paths(speaker_wav: str) -> str | list[str]:
+    """Prefer metadata reference_wavs for long recordings split into XTTS-sized segments."""
+    if not speaker_wav:
+        return speaker_wav
+    p = Path(speaker_wav)
+    meta_path = p.parent / "metadata.json"
+    if not meta_path.is_file():
+        return speaker_wav
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return speaker_wav
+    refs = meta.get("reference_wavs")
+    if not isinstance(refs, list) or not refs:
+        return speaker_wav
+    existing = [r for r in refs if r and Path(r).is_file()]
+    if not existing:
+        return speaker_wav
+    if len(existing) == 1:
+        return existing[0]
+    return existing
+
+
 def synthesize(text: str, speaker_wav: str, output_path: str, language: str = "en") -> str:
     model = _get_model()
+    ref_arg = _resolve_xtts_reference_paths(speaker_wav)
+    log_event("xtts.synthesize.start", f"Synthesizing text ({len(text)} chars) using speaker sample")
     model.tts_to_file(
         text=text,
-        speaker_wav=speaker_wav,
+        speaker_wav=ref_arg,
         language=language,
         file_path=output_path,
     )
+    log_event("xtts.synthesize.done", f"Wrote XTTS output: {output_path}")
     return output_path
 
 
@@ -108,3 +143,5 @@ def _create_silent_default(path: str):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     silence = np.zeros(24000, dtype=np.float32)
     sf.write(path, silence, 24000)
+
+

@@ -12,12 +12,47 @@ from ..config import OUTPUTS_DIR
 from ..schemas import GenerateRequest, GenerateResponse
 from ..services import ollama
 from ..services.audio import parse_script_to_segments, stitch_audio_files, build_intro_narration
+from ..services.runtime_log import log_event
 
 router = APIRouter()
 
 
+def _norm_name(s: str) -> str:
+    return (s or "").strip().lower()
+
+
+def _pick_voice_profile(
+    speaker: str,
+    speaker_voice_map: dict[str, int] | None,
+    profiles_by_id: dict[int, VoiceProfile],
+    voice_profiles: dict[str, VoiceProfile],
+) -> VoiceProfile | None:
+    """Resolve LLM segment speaker to a VoiceProfile: explicit map first, then name fuzzy match."""
+    sn = _norm_name(speaker)
+    if speaker_voice_map and profiles_by_id:
+        for chat_name, vid in speaker_voice_map.items():
+            if _norm_name(chat_name) == sn:
+                vp = profiles_by_id.get(vid)
+                if vp:
+                    return vp
+        for chat_name, vid in speaker_voice_map.items():
+            cn = _norm_name(chat_name)
+            if cn and (cn in sn or sn in cn):
+                vp = profiles_by_id.get(vid)
+                if vp:
+                    return vp
+    if speaker in voice_profiles:
+        return voice_profiles[speaker]
+    for name, vp in voice_profiles.items():
+        nl, sl = name.lower(), speaker.lower()
+        if nl in sl or sl in nl:
+            return vp
+    return None
+
+
 @router.post("/", response_model=GenerateResponse)
 async def generate_audio(req: GenerateRequest, db: AsyncSession = Depends(get_db)):
+    log_event("generate.start", f"Generation started for chat={req.chat_id}, dates={len(req.dates)}, topics={len(req.topics)}")
     query = (
         select(Message)
         .where(Message.chat_id == req.chat_id)
@@ -28,39 +63,50 @@ async def generate_audio(req: GenerateRequest, db: AsyncSession = Depends(get_db
     messages = result.scalars().all()
 
     if not messages:
+        log_event("generate.failed", "No messages found for selected dates", level="error")
         raise HTTPException(status_code=404, detail="No messages found")
 
     chat_text = "\n".join(f"{m.speaker}: {m.content}" for m in messages)
 
+    log_event("generate.llm", f"Cleaning script with model '{req.llm_model}'")
     cleaned_script = await ollama.clean_script(req.llm_model, chat_text)
 
     segments = parse_script_to_segments(cleaned_script)
     if not segments:
+        log_event("generate.failed", "Could not parse cleaned script into speaker segments", level="error")
         raise HTTPException(status_code=400, detail="Could not parse cleaned script into segments")
+    log_event("generate.script.ready", f"Parsed {len(segments)} speaker segments from LLM output")
 
     speakers = list(set(s["speaker"] for s in segments))
 
     voice_result = await db.execute(select(VoiceProfile))
-    voice_profiles = {vp.name: vp for vp in voice_result.scalars().all()}
+    all_profiles = list(voice_result.scalars().all())
+    voice_profiles = {vp.name: vp for vp in all_profiles}
+
+    profiles_by_id: dict[int, VoiceProfile] = {}
+    if req.speaker_voice_map:
+        wanted_ids = {vid for vid in req.speaker_voice_map.values() if vid}
+        if wanted_ids:
+            pr = await db.execute(select(VoiceProfile).where(VoiceProfile.id.in_(wanted_ids)))
+            for vp in pr.scalars().all():
+                profiles_by_id[vp.id] = vp
 
     voice_map = {}
     tts_engine_map = {}
     for speaker in speakers:
-        if speaker in voice_profiles:
-            vp = voice_profiles[speaker]
+        vp = _pick_voice_profile(speaker, req.speaker_voice_map, profiles_by_id, voice_profiles)
+        if vp:
             voice_map[speaker] = vp.sample_path
             tts_engine_map[speaker] = vp.engine
-        else:
-            for name, vp in voice_profiles.items():
-                if name.lower() in speaker.lower() or speaker.lower() in name.lower():
-                    voice_map[speaker] = vp.sample_path
-                    tts_engine_map[speaker] = vp.engine
-                    break
 
     intro_text = build_intro_narration(speakers, req.topics)
     intro_segment = {"speaker": "_narrator", "text": intro_text}
 
-    first_voice = next(iter(voice_map.values()), None)
+    first_voice = None
+    if profiles_by_id:
+        first_voice = next(iter(profiles_by_id.values())).sample_path
+    if not first_voice:
+        first_voice = next(iter(voice_map.values()), None)
     if first_voice:
         voice_map["_narrator"] = first_voice
 
@@ -81,25 +127,50 @@ async def generate_audio(req: GenerateRequest, db: AsyncSession = Depends(get_db
 
         try:
             if engine == "styletts2":
-                from ..services.tts_styletts import synthesize
+                from ..services.tts_styletts import synthesize as synth_style
+                from ..services.tts_xtts import synthesize as synth_xtts
             else:
                 from ..services.tts_xtts import synthesize
 
             if sample:
-                synthesize(text, sample, out_path)
+                if engine == "styletts2":
+                    try:
+                        synth_style(text, sample, out_path)
+                    except Exception as style_err:
+                        log_event(
+                            "generate.segment.fallback",
+                            f"Segment {i} StyleTTS2 failed; fallback to XTTS: {style_err}",
+                            level="warning",
+                        )
+                        synth_xtts(text, sample, out_path)
+                else:
+                    synthesize(text, sample, out_path)
             else:
-                synthesize(text, "", out_path)
+                if engine == "styletts2":
+                    try:
+                        synth_style(text, "", out_path)
+                    except Exception as style_err:
+                        log_event(
+                            "generate.segment.fallback",
+                            f"Segment {i} StyleTTS2 failed with default voice; fallback to XTTS: {style_err}",
+                            level="warning",
+                        )
+                        synth_xtts(text, "", out_path)
+                else:
+                    synthesize(text, "", out_path)
             audio_paths.append(out_path)
         except Exception as e:
-            print(f"TTS error for segment {i}: {e}")
+            log_event("generate.segment.failed", f"Segment {i} failed ({speaker}/{engine}): {e}", level="error")
             continue
 
     if not audio_paths:
+        log_event("generate.failed", "No audio segments generated", level="error")
         raise HTTPException(status_code=500, detail="No audio segments generated")
 
     output_filename = f"debate_{job_id}.wav"
     output_path = str(OUTPUTS_DIR / output_filename)
     duration = stitch_audio_files(audio_paths, output_path)
+    log_event("generate.stitch.done", f"Stitched {len(audio_paths)} segments into {output_filename}")
 
     record = GeneratedAudio(
         chat_id=req.chat_id,

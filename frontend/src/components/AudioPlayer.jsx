@@ -11,17 +11,28 @@ export default function AudioPlayer({ src, title }) {
     const audio = audioRef.current;
     if (!audio) return;
 
+    const setDurIfReady = () => {
+      const d = audio.duration;
+      if (Number.isFinite(d) && d > 0) setDuration(d);
+    };
+
     const onTime = () => setCurrentTime(audio.currentTime);
-    const onMeta = () => setDuration(audio.duration);
+    const onMeta = () => setDurIfReady();
+    const onLoadedData = () => setDurIfReady();
+    const onDurationChange = () => setDurIfReady();
     const onEnd = () => setIsPlaying(false);
 
     audio.addEventListener("timeupdate", onTime);
     audio.addEventListener("loadedmetadata", onMeta);
+    audio.addEventListener("loadeddata", onLoadedData);
+    audio.addEventListener("durationchange", onDurationChange);
     audio.addEventListener("ended", onEnd);
 
     return () => {
       audio.removeEventListener("timeupdate", onTime);
       audio.removeEventListener("loadedmetadata", onMeta);
+      audio.removeEventListener("loadeddata", onLoadedData);
+      audio.removeEventListener("durationchange", onDurationChange);
       audio.removeEventListener("ended", onEnd);
     };
   }, [src]);

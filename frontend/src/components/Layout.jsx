@@ -1,5 +1,6 @@
 import { NavLink } from "react-router-dom";
 import { LayoutDashboard, Mic, Play, Zap } from "lucide-react";
+import RuntimeLogPanel from "./RuntimeLogPanel";
 
 const navItems = [
   { to: "/", icon: LayoutDashboard, label: "Dashboard" },
@@ -60,9 +61,12 @@ export default function Layout({ children }) {
         </div>
       </aside>
 
-      <main className="flex-1 overflow-y-auto p-8" style={{ backgroundColor: "var(--color-bg-primary)" }}>
-        {children}
-      </main>
+      <div className="flex-1 flex flex-col min-h-0">
+        <main className="flex-1 overflow-y-auto p-8" style={{ backgroundColor: "var(--color-bg-primary)" }}>
+          {children}
+        </main>
+        <RuntimeLogPanel />
+      </div>
     </div>
   );
 }
