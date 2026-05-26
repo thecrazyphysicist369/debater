@@ -19,21 +19,48 @@ export default function Dashboard() {
   const [selectedTopics, setSelectedTopics] = useState([]);
   const [isDetecting, setIsDetecting] = useState(false);
   const [error, setError] = useState("");
+  const [modelsHint, setModelsHint] = useState("");
 
   useEffect(() => {
     loadInitialData();
   }, []);
 
+  function normalizeOllamaModels(modelData) {
+    if (!modelData || typeof modelData !== "object") return [];
+    const raw = modelData.ollama_models ?? modelData.ollamaModels;
+    return Array.isArray(raw) ? raw : [];
+  }
+
   async function loadInitialData() {
+    setModelsHint("");
     try {
-      const [chatList, modelData] = await Promise.all([listChats(), listModels()]);
+      const chatList = await listChats();
       setChats(chatList);
-      if (modelData.ollama_models.length > 0) {
-        setModels(modelData.ollama_models);
-        setSelectedModel(modelData.ollama_models[0].name);
-      }
     } catch {
-      /* ollama might not be running */
+      /* backend might not be ready */
+    }
+    try {
+      const modelData = await listModels();
+      const list = normalizeOllamaModels(modelData);
+      if (list.length > 0) {
+        setModels(list);
+        setSelectedModel(list[0].name ?? "");
+      } else {
+        setModels([]);
+        setSelectedModel("");
+        setModelsHint(
+          "No Ollama models returned. Ensure Ollama is running and the backend can reach it " +
+            "(same machine: default is http://127.0.0.1:11434 — set OLLAMA_BASE_URL if needed)."
+        );
+      }
+    } catch (err) {
+      setModels([]);
+      setSelectedModel("");
+      setModelsHint(
+        err.response?.data?.detail ||
+          err.message ||
+          "Could not load /api/models/. Is the backend running?"
+      );
     }
   }
 
@@ -218,6 +245,11 @@ export default function Dashboard() {
               )}
             </button>
           </div>
+          {modelsHint && (
+            <p className="text-xs mt-2 px-1 leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
+              {modelsHint}
+            </p>
+          )}
 
           <div className="space-y-3">
             <div className="flex items-center justify-between">

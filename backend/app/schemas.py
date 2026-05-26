@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
 from datetime import datetime
+from typing import Any
 
 
 class DateSummary(BaseModel):
@@ -62,6 +63,22 @@ class VoiceProfileResponse(BaseModel):
     engine: str
     sample_path: str
     created_at: datetime
+    preview_audio_url: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    preview_language: str = "en"
+
+
+class VoiceProfileDetail(VoiceProfileResponse):
+    creation_params: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    synthesis_params: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+class VoiceProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1)
+    tags: list[str] | None = None
+    preview_language: str | None = None
+    creation_params: dict[str, dict[str, Any]] | None = None
+    synthesis_params: dict[str, dict[str, Any]] | None = None
 
 
 class OllamaModel(BaseModel):

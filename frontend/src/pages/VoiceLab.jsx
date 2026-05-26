@@ -1,30 +1,186 @@
-import { useState, useEffect, useRef } from "react";
-import { Plus, Mic, AlertCircle } from "lucide-react";
+import { useState, useEffect, useMemo } from "react";
+import { Plus, Mic, AlertCircle, Settings2, ChevronDown, ChevronRight } from "lucide-react";
 import VoiceCard from "../components/VoiceCard";
 import AudioPlayer from "../components/AudioPlayer";
 import ModelSelector from "../components/ModelSelector";
-import { listVoices, createVoice, deleteVoice, previewVoice, VOICE_PREVIEW_TEXT } from "../api/client";
+import {
+  listVoices,
+  createVoice,
+  deleteVoice,
+  getVoiceDefaults,
+  getVoice,
+  patchVoice,
+} from "../api/client";
+
+function deepClone(v) {
+  return v == null ? v : JSON.parse(JSON.stringify(v));
+}
+
+function NumField({ label, k, value, onChange, step = 1, min, max, hint }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
+        {label}
+      </label>
+      <input
+        type="number"
+        step={step}
+        min={min}
+        max={max}
+        value={value ?? ""}
+        onChange={(e) => onChange(k, e.target.value === "" ? null : parseFloat(e.target.value))}
+        className="rounded-lg border px-2 py-1.5 text-sm outline-none"
+        style={{
+          backgroundColor: "var(--color-bg-input)",
+          borderColor: "var(--color-border)",
+          color: "var(--color-text-primary)",
+        }}
+      />
+      {hint && (
+        <span className="text-[10px] leading-tight" style={{ color: "var(--color-text-muted)" }}>
+          {hint}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function BoolField({ label, k, value, onChange }) {
+  return (
+    <label className="flex items-center gap-2 cursor-pointer text-xs" style={{ color: "var(--color-text-secondary)" }}>
+      <input
+        type="checkbox"
+        checked={!!value}
+        onChange={(e) => onChange(k, e.target.checked)}
+        className="rounded"
+      />
+      {label}
+    </label>
+  );
+}
+
+function TextField({ label, k, value, onChange, placeholder }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
+        {label}
+      </label>
+      <input
+        type="text"
+        value={value ?? ""}
+        onChange={(e) => onChange(k, e.target.value)}
+        placeholder={placeholder}
+        className="rounded-lg border px-2 py-1.5 text-sm outline-none"
+        style={{
+          backgroundColor: "var(--color-bg-input)",
+          borderColor: "var(--color-border)",
+          color: "var(--color-text-primary)",
+        }}
+      />
+    </div>
+  );
+}
+
+function XttsCreationFields({ form, onChange }) {
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+      <NumField label="gpt_cond_len" k="gpt_cond_len" value={form.gpt_cond_len} onChange={onChange} min={1} max={120} hint="Seconds of ref used for GPT latents" />
+      <NumField label="gpt_cond_chunk_len" k="gpt_cond_chunk_len" value={form.gpt_cond_chunk_len} onChange={onChange} min={1} max={120} />
+      <NumField label="max_ref_len" k="max_ref_len" value={form.max_ref_len} onChange={onChange} min={1} max={120} hint="Cap each reference chunk (seconds)" />
+      <BoolField label="sound_norm_refs" k="sound_norm_refs" value={form.sound_norm_refs} onChange={onChange} />
+      <NumField label="segment_seconds" k="segment_seconds" value={form.segment_seconds} onChange={onChange} step={0.5} min={5} max={29.5} hint="Split long uploads into segments" />
+    </div>
+  );
+}
+
+function XttsSynthesisFields({ form, onChange }) {
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+        <TextField label="language" k="language" value={form.language} onChange={onChange} placeholder="en" />
+        <NumField label="temperature" k="temperature" value={form.temperature} onChange={onChange} step={0.05} min={0.01} max={1.5} />
+        <NumField label="length_penalty" k="length_penalty" value={form.length_penalty} onChange={onChange} step={0.1} min={0.5} max={5} />
+        <NumField label="repetition_penalty" k="repetition_penalty" value={form.repetition_penalty} onChange={onChange} step={0.5} min={1} max={40} />
+        <NumField label="top_k" k="top_k" value={form.top_k} onChange={onChange} min={1} max={100} />
+        <NumField label="top_p" k="top_p" value={form.top_p} onChange={onChange} step={0.05} min={0.05} max={1} />
+        <NumField label="speed" k="speed" value={form.speed} onChange={onChange} step={0.05} min={0.2} max={2} />
+        <NumField label="num_beams" k="num_beams" value={form.num_beams} onChange={onChange} min={1} max={8} />
+      </div>
+      <div className="flex flex-wrap gap-4">
+        <BoolField label="split_sentences (Coqui pipeline)" k="split_sentences" value={form.split_sentences} onChange={onChange} />
+        <BoolField label="enable_text_splitting (XTTS tokenizer)" k="enable_text_splitting" value={form.enable_text_splitting} onChange={onChange} />
+        <BoolField label="do_sample" k="do_sample" value={form.do_sample} onChange={onChange} />
+      </div>
+    </div>
+  );
+}
+
+function StylettsSynthesisFields({ form, onChange }) {
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+      <NumField label="alpha (style vs timbre)" k="alpha" value={form.alpha} onChange={onChange} step={0.05} min={0} max={1} />
+      <NumField label="beta" k="beta" value={form.beta} onChange={onChange} step={0.05} min={0} max={1} />
+      <NumField label="diffusion_steps" k="diffusion_steps" value={form.diffusion_steps} onChange={onChange} min={1} max={50} />
+      <NumField label="embedding_scale" k="embedding_scale" value={form.embedding_scale} onChange={onChange} step={0.1} min={0.1} max={3} />
+      <NumField label="output_sample_rate" k="output_sample_rate" value={form.output_sample_rate} onChange={onChange} min={8000} max={48000} />
+      <NumField label="long_t (long-form bias)" k="long_t" value={form.long_t} onChange={onChange} step={0.05} min={0} max={2} />
+    </div>
+  );
+}
 
 export default function VoiceLab() {
   const [voices, setVoices] = useState([]);
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState("");
+  const [previewLanguage, setPreviewLanguage] = useState("en");
   const [engine, setEngine] = useState("xtts");
   const [file, setFile] = useState(null);
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState("");
   const [previewUrl, setPreviewUrl] = useState(null);
-  const fileRef = useRef(null);
+  const [defaults, setDefaults] = useState(null);
+  const [showAdvancedCreate, setShowAdvancedCreate] = useState(false);
+  const [creationForm, setCreationForm] = useState({});
+  const [synthesisForm, setSynthesisForm] = useState({});
+  const [editId, setEditId] = useState(null);
+  const [editLoading, setEditLoading] = useState(false);
+  const [editState, setEditState] = useState(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   useEffect(() => {
     loadVoices();
+    getVoiceDefaults()
+      .then(setDefaults)
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!defaults || !showForm) return;
+    const key = engine === "styletts2" ? "styletts2" : "xtts";
+    setCreationForm(deepClone(defaults[key]?.creation || {}));
+    setSynthesisForm(deepClone(defaults[key]?.synthesis || {}));
+  }, [defaults, showForm, engine]);
+
+  const creationDocs = useMemo(() => {
+    const key = engine === "styletts2" ? "styletts2" : "xtts";
+    return defaults?.[key]?.docs;
+  }, [defaults, engine]);
 
   async function loadVoices() {
     try {
       const data = await listVoices();
       setVoices(data);
-    } catch { /* backend might not be ready */ }
+    } catch {
+      /* backend might not be ready */
+    }
+  }
+
+  function patchCreation(k, v) {
+    setCreationForm((prev) => ({ ...prev, [k]: v }));
+  }
+
+  function patchSynth(k, v) {
+    setSynthesisForm((prev) => ({ ...prev, [k]: v }));
   }
 
   async function handleCreate(e) {
@@ -33,11 +189,16 @@ export default function VoiceLab() {
     setIsCreating(true);
     setError("");
     try {
-      await createVoice(name.trim(), engine, file);
+      await createVoice(name.trim(), engine, file, {
+        previewLanguage,
+        creationParams: creationForm,
+        synthesisParams: synthesisForm,
+      });
       setName("");
+      setPreviewLanguage("en");
       setFile(null);
       setShowForm(false);
-      if (fileRef.current) fileRef.current.value = "";
+      setShowAdvancedCreate(false);
       await loadVoices();
     } catch (err) {
       setError(err.response?.data?.detail || "Failed to create voice profile");
@@ -48,17 +209,79 @@ export default function VoiceLab() {
   async function handleDelete(voiceId) {
     try {
       await deleteVoice(voiceId);
-      setVoices(voices.filter((v) => v.id !== voiceId));
-    } catch { /* ignore */ }
+      setVoices((prev) => prev.filter((v) => v.id !== voiceId));
+      if (editId === voiceId) {
+        setEditId(null);
+        setEditState(null);
+      }
+    } catch {
+      /* ignore */
+    }
   }
 
-  async function handlePreview(voiceId) {
-    try {
-      const result = await previewVoice(voiceId, VOICE_PREVIEW_TEXT);
-      setPreviewUrl(result.audio_url);
-    } catch (err) {
-      setError(err.response?.data?.detail || "Preview failed. Is the TTS model loaded?");
+  function handlePlay(voice) {
+    if (voice.preview_audio_url) {
+      setPreviewUrl(voice.preview_audio_url);
+    } else {
+      setError("No saved preview for this profile yet.");
     }
+  }
+
+  async function openEdit(voice) {
+    setEditId(voice.id);
+    setEditLoading(true);
+    setError("");
+    try {
+      const detail = await getVoice(voice.id);
+      const eng = detail.engine === "styletts2" ? "styletts2" : "xtts";
+      const cr = deepClone(detail.creation_params?.[eng] || defaults?.[eng]?.creation || {});
+      const sy = deepClone(detail.synthesis_params?.[eng] || defaults?.[eng]?.synthesis || {});
+      setEditState({
+        ...detail,
+        _creation: cr,
+        _synthesis: sy,
+        _tagsStr: (detail.tags || []).join(", "),
+        _previewLanguage: detail.preview_language || "en",
+      });
+    } catch (err) {
+      setError(err.response?.data?.detail || "Could not load voice details");
+      setEditId(null);
+    }
+    setEditLoading(false);
+  }
+
+  async function saveEdit() {
+    if (!editState) return;
+    setIsSavingEdit(true);
+    setError("");
+    try {
+      const eng = editState.engine === "styletts2" ? "styletts2" : "xtts";
+      const tags = editState._tagsStr
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      await patchVoice(editState.id, {
+        name: editState.name,
+        tags,
+        preview_language: editState._previewLanguage,
+        creation_params: { [eng]: editState._creation },
+        synthesis_params: { [eng]: editState._synthesis },
+      });
+      setEditId(null);
+      setEditState(null);
+      await loadVoices();
+    } catch (err) {
+      setError(err.response?.data?.detail || "Save failed");
+    }
+    setIsSavingEdit(false);
+  }
+
+  function patchEditCreation(k, v) {
+    setEditState((s) => (s ? { ...s, _creation: { ...s._creation, [k]: v } } : s));
+  }
+
+  function patchEditSynth(k, v) {
+    setEditState((s) => (s ? { ...s, _synthesis: { ...s._synthesis, [k]: v } } : s));
   }
 
   return (
@@ -69,10 +292,11 @@ export default function VoiceLab() {
             Voice Lab
           </h2>
           <p className="text-sm mt-1" style={{ color: "var(--color-text-muted)" }}>
-            Clone and manage voices for debate generation
+            Clone voices; preview is generated once and saved. Play uses the cached file.
           </p>
         </div>
         <button
+          type="button"
           onClick={() => setShowForm(!showForm)}
           className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-white transition-all"
           style={{ background: "linear-gradient(135deg, var(--color-accent), var(--color-purple))" }}
@@ -83,16 +307,21 @@ export default function VoiceLab() {
       </div>
 
       {error && (
-        <div className="rounded-xl border px-4 py-3 text-sm flex items-center gap-2"
-          style={{ backgroundColor: "rgba(239,68,68,0.1)", borderColor: "var(--color-danger)", color: "var(--color-danger)" }}>
+        <div
+          className="rounded-xl border px-4 py-3 text-sm flex items-center gap-2"
+          style={{
+            backgroundColor: "rgba(239,68,68,0.1)",
+            borderColor: "var(--color-danger)",
+            color: "var(--color-danger)",
+          }}
+        >
           <AlertCircle size={16} />
           {error}
         </div>
       )}
 
       {showForm && (
-        <form onSubmit={handleCreate} className="rounded-2xl border p-6 space-y-5"
-          style={{ backgroundColor: "var(--color-bg-card)", borderColor: "var(--color-border)" }}>
+        <form onSubmit={handleCreate} className="rounded-2xl border p-6 space-y-5" style={{ backgroundColor: "var(--color-bg-card)", borderColor: "var(--color-border)" }}>
           <h3 className="text-base font-semibold" style={{ color: "var(--color-text-primary)" }}>
             New Voice Profile
           </h3>
@@ -129,13 +358,36 @@ export default function VoiceLab() {
 
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
-              Voice Sample (10-20 seconds; wav, mp3, ogg, opus, m4a, webm, mp4, mpeg…)
+              Preview language (sample script)
             </label>
-            <div className="rounded-xl border-2 border-dashed p-6 text-center cursor-pointer transition-colors"
+            <input
+              type="text"
+              value={previewLanguage}
+              onChange={(e) => setPreviewLanguage(e.target.value)}
+              placeholder="en or hi"
+              className="rounded-xl border px-4 py-2.5 text-sm outline-none transition-colors max-w-xs"
+              style={{
+                backgroundColor: "var(--color-bg-input)",
+                borderColor: "var(--color-border)",
+                color: "var(--color-text-primary)",
+              }}
+            />
+            <p className="text-[11px] leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
+              <strong>en</strong> - English preview script. <strong>hi</strong> - Hindi (Devanagari) preview script.
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
+              Voice Sample (10–30+ seconds; wav, mp3, ogg…)
+            </label>
+            <div
+              className="rounded-xl border-2 border-dashed p-6 text-center cursor-pointer transition-colors"
               style={{ borderColor: "var(--color-border)", backgroundColor: "var(--color-bg-input)" }}
-              onClick={() => fileRef.current?.click()}>
+              onClick={() => document.getElementById("voice-file-input")?.click()}
+            >
               <input
-                ref={fileRef}
+                id="voice-file-input"
                 type="file"
                 accept=".wav,.mp3,.ogg,.opus,.m4a,.aac,.webm,.mp4,.mpeg,.mpg"
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
@@ -148,28 +400,81 @@ export default function VoiceLab() {
             </div>
           </div>
 
+          <button
+            type="button"
+            onClick={() => setShowAdvancedCreate(!showAdvancedCreate)}
+            className="flex items-center gap-2 text-sm font-medium"
+            style={{ color: "var(--color-accent)" }}
+          >
+            {showAdvancedCreate ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            Advanced parameters (creation & synthesis)
+          </button>
+
+          {showAdvancedCreate && (
+            <div className="space-y-4 rounded-xl border p-4" style={{ borderColor: "var(--color-border)" }}>
+              {creationDocs?.creation && (
+                <p className="text-xs leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
+                  {creationDocs.creation}
+                </p>
+              )}
+              <p className="text-sm font-medium" style={{ color: "var(--color-text-secondary)" }}>
+                Creation / reference
+              </p>
+              {engine === "xtts" ? (
+                <XttsCreationFields form={creationForm} onChange={patchCreation} />
+              ) : (
+                <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+                  No extra creation knobs for StyleTTS2 in this build — reference is your uploaded sample.
+                </p>
+              )}
+              {creationDocs?.synthesis && (
+                <p className="text-xs mt-2 leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
+                  {creationDocs.synthesis}
+                </p>
+              )}
+              <p className="text-sm font-medium pt-2" style={{ color: "var(--color-text-secondary)" }}>
+                Synthesis defaults (saved with profile)
+              </p>
+              {engine === "xtts" ? (
+                <XttsSynthesisFields form={synthesisForm} onChange={patchSynth} />
+              ) : (
+                <StylettsSynthesisFields form={synthesisForm} onChange={patchSynth} />
+              )}
+            </div>
+          )}
+
           <div className="flex gap-3 justify-end">
-            <button type="button" onClick={() => setShowForm(false)}
+            <button
+              type="button"
+              onClick={() => setShowForm(false)}
               className="px-5 py-2 rounded-xl text-sm border transition-colors"
-              style={{ borderColor: "var(--color-border)", color: "var(--color-text-secondary)", backgroundColor: "transparent" }}>
+              style={{
+                borderColor: "var(--color-border)",
+                color: "var(--color-text-secondary)",
+                backgroundColor: "transparent",
+              }}
+            >
               Cancel
             </button>
-            <button type="submit" disabled={isCreating || !name.trim() || !file}
+            <button
+              type="submit"
+              disabled={isCreating || !name.trim() || !file}
               className="px-5 py-2 rounded-xl text-sm font-semibold text-white transition-all disabled:opacity-40"
-              style={{ background: "linear-gradient(135deg, var(--color-accent), var(--color-purple))" }}>
-              {isCreating ? "Creating..." : "Create Profile"}
+              style={{ background: "linear-gradient(135deg, var(--color-accent), var(--color-purple))" }}
+            >
+              {isCreating ? "Creating…" : "Create Profile"}
             </button>
           </div>
         </form>
       )}
 
-      {previewUrl && (
-        <AudioPlayer src={previewUrl} title="Voice Preview" />
-      )}
+      {previewUrl && <AudioPlayer src={previewUrl} title="Voice Preview" />}
 
       {voices.length === 0 ? (
-        <div className="rounded-2xl border p-12 text-center"
-          style={{ backgroundColor: "var(--color-bg-card)", borderColor: "var(--color-border)" }}>
+        <div
+          className="rounded-2xl border p-12 text-center"
+          style={{ backgroundColor: "var(--color-bg-card)", borderColor: "var(--color-border)" }}
+        >
           <Mic size={40} className="mx-auto mb-4" style={{ color: "var(--color-text-muted)" }} />
           <p className="text-base font-medium" style={{ color: "var(--color-text-secondary)" }}>
             No voice profiles yet
@@ -181,8 +486,127 @@ export default function VoiceLab() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {voices.map((v) => (
-            <VoiceCard key={v.id} voice={v} onDelete={handleDelete} onPreview={handlePreview} />
+            <VoiceCard key={v.id} voice={v} onDelete={handleDelete} onPlay={handlePlay} onEdit={openEdit} />
           ))}
+        </div>
+      )}
+
+      {editId != null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: "rgba(0,0,0,0.55)" }}>
+          <div
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border p-6 space-y-4"
+            style={{ backgroundColor: "var(--color-bg-card)", borderColor: "var(--color-border)" }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-lg font-semibold flex items-center gap-2" style={{ color: "var(--color-text-primary)" }}>
+                <Settings2 size={18} />
+                Edit voice profile
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditId(null);
+                  setEditState(null);
+                }}
+                className="text-sm px-3 py-1 rounded-lg border"
+                style={{ borderColor: "var(--color-border)", color: "var(--color-text-muted)" }}
+              >
+                Close
+              </button>
+            </div>
+
+            {editLoading || !editState ? (
+              <p className="text-sm" style={{ color: "var(--color-text-muted)" }}>
+                Loading…
+              </p>
+            ) : (
+              <>
+                <TextField
+                  label="Display name (renames folder)"
+                  k="name"
+                  value={editState.name}
+                  onChange={(k, v) => setEditState((s) => ({ ...s, [k]: v }))}
+                />
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
+                    Tags (comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={editState._tagsStr}
+                    onChange={(e) => setEditState((s) => ({ ...s, _tagsStr: e.target.value }))}
+                    className="rounded-lg border px-2 py-1.5 text-sm outline-none"
+                    style={{
+                      backgroundColor: "var(--color-bg-input)",
+                      borderColor: "var(--color-border)",
+                      color: "var(--color-text-primary)",
+                    }}
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
+                    Preview language (regenerates preview.wav)
+                  </label>
+                  <input
+                    type="text"
+                    value={editState._previewLanguage}
+                    onChange={(e) => setEditState((s) => ({ ...s, _previewLanguage: e.target.value }))}
+                    placeholder="en or hi"
+                    className="rounded-lg border px-2 py-1.5 text-sm outline-none max-w-xs"
+                    style={{
+                      backgroundColor: "var(--color-bg-input)",
+                      borderColor: "var(--color-border)",
+                      color: "var(--color-text-primary)",
+                    }}
+                  />
+                </div>
+                <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+                  Engine: {editState.engine === "xtts" ? "XTTS v2" : "StyleTTS2"}. Changing synthesis or reference
+                  settings regenerates <code className="text-[11px]">preview.wav</code> and replaces the previous file.
+                </p>
+                <p className="text-sm font-medium" style={{ color: "var(--color-text-secondary)" }}>
+                  Creation / reference
+                </p>
+                {editState.engine === "xtts" ? (
+                  <XttsCreationFields form={editState._creation} onChange={patchEditCreation} />
+                ) : (
+                  <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+                    No StyleTTS2 creation knobs.
+                  </p>
+                )}
+                <p className="text-sm font-medium pt-2" style={{ color: "var(--color-text-secondary)" }}>
+                  Synthesis
+                </p>
+                {editState.engine === "xtts" ? (
+                  <XttsSynthesisFields form={editState._synthesis} onChange={patchEditSynth} />
+                ) : (
+                  <StylettsSynthesisFields form={editState._synthesis} onChange={patchEditSynth} />
+                )}
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditId(null);
+                      setEditState(null);
+                    }}
+                    className="px-4 py-2 rounded-xl text-sm border"
+                    style={{ borderColor: "var(--color-border)", color: "var(--color-text-secondary)" }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={saveEdit}
+                    disabled={isSavingEdit}
+                    className="px-4 py-2 rounded-xl text-sm font-semibold text-white disabled:opacity-50"
+                    style={{ background: "linear-gradient(135deg, var(--color-accent), var(--color-purple))" }}
+                  >
+                    {isSavingEdit ? "Saving…" : "Save & apply"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>

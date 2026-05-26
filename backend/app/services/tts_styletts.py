@@ -73,14 +73,22 @@ def preload():
     _get_model()
 
 
+_STYLE_KEYS = frozenset(
+    {"alpha", "beta", "diffusion_steps", "embedding_scale", "output_sample_rate", "long_t"}
+)
+
+
 def synthesize(text: str, speaker_wav: str, output_path: str, **kwargs) -> str:
     model = _get_model()
     log_event("styletts.synthesize.start", f"Synthesizing text ({len(text)} chars) using speaker sample")
+    ref = speaker_wav if speaker_wav else None
+    inf_kw = {k: v for k, v in kwargs.items() if k in _STYLE_KEYS}
     try:
         wav = model.inference(
             text,
-            target_voice_path=speaker_wav,
+            target_voice_path=ref,
             output_wav_file=output_path,
+            **inf_kw,
         )
     except EOFError as e:
         # Some StyleTTS2 dependency paths can try interactive stdin in server contexts.
@@ -113,7 +121,7 @@ def synthesize_segments(
             wav_path = _get_default_speaker()
 
         out = os.path.join(output_dir, f"seg_{i:04d}.wav")
-        synthesize(text, wav_path, out)
+        synthesize(text, wav_path, out, **kwargs)
         paths.append(out)
 
     return paths

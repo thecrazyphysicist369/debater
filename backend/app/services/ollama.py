@@ -4,20 +4,32 @@ from ..config import OLLAMA_BASE_URL
 
 
 async def list_models() -> list[dict]:
+    """
+    Ollama /api/tags: each entry usually has "name", but some clients/versions use "model".
+    Never raise — the models router must return 200 with an (possibly empty) list.
+    """
     async with httpx.AsyncClient(timeout=10.0) as client:
         try:
             resp = await client.get(f"{OLLAMA_BASE_URL}/api/tags")
             resp.raise_for_status()
             data = resp.json()
-            return [
-                {
-                    "name": m["name"],
-                    "size": _format_size(m.get("size", 0)),
-                    "modified_at": m.get("modified_at", ""),
-                }
-                for m in data.get("models", [])
-            ]
-        except httpx.HTTPError:
+            out: list[dict] = []
+            for m in data.get("models", []):
+                if not isinstance(m, dict):
+                    continue
+                name = m.get("name") or m.get("model")
+                if not name:
+                    continue
+                out.append(
+                    {
+                        "name": name,
+                        "size": _format_size(m.get("size", 0)),
+                        "modified_at": str(m.get("modified_at", "") or ""),
+                    }
+                )
+            return out
+        except Exception:
+            # Network errors, malformed JSON, or unexpected tags payload — never crash callers.
             return []
 
 

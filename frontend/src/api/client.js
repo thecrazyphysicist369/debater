@@ -1,27 +1,34 @@
 import axios from "axios";
 
-/** Same text as backend `DEFAULT_VOICE_PREVIEW_TEXT` — Voice Lab preview line. */
-export const VOICE_PREVIEW_TEXT = `English:
-"The problem isn't the policy itself — it's the complete absence of accountability. You can design the most brilliant scheme on paper, but if there's no mechanism to measure outcomes, no one to answer when it fails, then what exactly are we celebrating? Three years in, and we still don't have a single credible report on ground impact. That's not governance — that's theatre."
+/** Preview scripts (must match backend `config.py`). */
+export const VOICE_PREVIEW_TEXT_EN =
+  "The problem isn't the policy itself — it's the complete absence of accountability. " +
+  "You can design the most brilliant scheme on paper, but if there's no mechanism to measure outcomes, " +
+  "no one to answer when it fails, then what exactly are we celebrating? Three years in, and we still " +
+  "don't have a single credible report on ground impact. That's not governance — that's theatre.";
 
-Hindi:
-"देखिए, मैं यह नहीं कह रहा कि इरादा गलत था — इरादा शायद सही था। लेकिन नीयत और नतीजे में फ़र्क होता है। जब किसान अभी भी कर्ज़ में डूबा है, जब बेरोज़गारी के आंकड़े छुपाए जा रहे हैं, तो यह भाषण किसके काम का है? ज़मीनी हक़ीक़त यह है कि आम आदमी आज भी वहीं खड़ा है जहाँ दस साल पहले था।"
-
-Hinglish:
-"Yaar, main samajh sakta hoon ki intentions theek the — but bhai, intentions se kya hota hai? At the end of the day, results matter. Aur results kya hain? Unemployment up, inflation up, aur rupee ka haal toh mat poochho. Phir bhi log bolte hain 'give it more time' — kitna time yaar? Hum log tab tak wait karein jab tak next election aa jaaye? That's not an argument, that's just deflection."`;
+export const VOICE_PREVIEW_TEXT_HI =
+  "देखिए, मैं यह नहीं कह रहा कि इरादा गलत था — इरादा शायद सही था। लेकिन नीयत और नतीजे में फ़र्क होता है। " +
+  "जब किसान अभी भी कर्ज़ में डूबा है, जब बेरोज़गारी के आंकड़े छुपाए जा रहे हैं, तो यह भाषण किसके काम का है? " +
+  "ज़मीनी हक़ीक़त यह है कि आम आदमी आज भी वहीं खड़ा है जहाँ दस साल पहले था।";
 
 function resolveApiBaseUrl() {
   if (import.meta.env.VITE_API_BASE_URL) {
     return import.meta.env.VITE_API_BASE_URL;
   }
-  const host = window.location.hostname;
-  const port = window.location.port;
-  // When running under Vite dev server, use proxy path.
-  if ((host === "localhost" || host === "127.0.0.1") && port === "3000") {
+  if (typeof window === "undefined") {
     return "/api";
   }
-  // Fallback for static/prod hosting where proxy is not available.
-  return "http://localhost:8000/api";
+  const host = window.location.hostname;
+  const isLocal =
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "[::1]";
+  // Any Vite dev port must use the proxy — not only :3000 — or /models never reaches the backend.
+  if (isLocal && import.meta.env.DEV) {
+    return "/api";
+  }
+  return "http://127.0.0.1:8000/api";
 }
 
 const api = axios.create({
@@ -87,24 +94,50 @@ export async function listVoices() {
   return data;
 }
 
-export async function createVoice(name, engine, file) {
+export async function getVoiceDefaults() {
+  const { data } = await api.get("/voices/defaults");
+  return data;
+}
+
+export async function createVoice(
+  name,
+  engine,
+  file,
+  { previewLanguage = "en", creationParams, synthesisParams } = {},
+) {
   const form = new FormData();
   form.append("name", name);
   form.append("engine", engine);
   form.append("file", file);
+  form.append("preview_language", (previewLanguage || "en").trim().toLowerCase());
+  const engineKey = engine === "styletts2" ? "styletts2" : "xtts";
+  if (creationParams && Object.keys(creationParams).length > 0) {
+    form.append("creation_params_json", JSON.stringify({ [engineKey]: creationParams }));
+  }
+  if (synthesisParams && Object.keys(synthesisParams).length > 0) {
+    form.append("synthesis_params_json", JSON.stringify({ [engineKey]: synthesisParams }));
+  }
   const { data } = await api.post("/voices/", form);
+  return data;
+}
+
+export async function getVoice(voiceId) {
+  const { data } = await api.get(`/voices/${voiceId}`);
+  return data;
+}
+
+export async function patchVoice(voiceId, body) {
+  const { data } = await api.patch(`/voices/${voiceId}`, body);
+  return data;
+}
+
+export async function regenerateVoicePreview(voiceId) {
+  const { data } = await api.post(`/voices/${voiceId}/preview/regenerate`);
   return data;
 }
 
 export async function deleteVoice(voiceId) {
   const { data } = await api.delete(`/voices/${voiceId}`);
-  return data;
-}
-
-export async function previewVoice(voiceId, text) {
-  const form = new FormData();
-  form.append("text", text);
-  const { data } = await api.post(`/voices/${voiceId}/preview`, form);
   return data;
 }
 

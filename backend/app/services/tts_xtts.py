@@ -90,15 +90,36 @@ def _resolve_xtts_reference_paths(speaker_wav: str) -> str | list[str]:
     return existing
 
 
-def synthesize(text: str, speaker_wav: str, output_path: str, language: str = "en") -> str:
+def synthesize(text: str, speaker_wav: str, output_path: str, language: str | None = None, **kwargs) -> str:
     model = _get_model()
     ref_arg = _resolve_xtts_reference_paths(speaker_wav)
     log_event("xtts.synthesize.start", f"Synthesizing text ({len(text)} chars) using speaker sample")
+    kw = dict(kwargs)
+    # Some XTTS/transformers kwargs are type-strict (e.g. repetition_penalty must be float).
+    for k in ("temperature", "length_penalty", "repetition_penalty", "top_p", "speed"):
+        if k in kw and kw[k] is not None:
+            try:
+                kw[k] = float(kw[k])
+            except (TypeError, ValueError):
+                kw.pop(k, None)
+    for k in ("top_k", "num_beams", "gpt_cond_len", "gpt_cond_chunk_len", "max_ref_len"):
+        if k in kw and kw[k] is not None:
+            try:
+                kw[k] = int(kw[k])
+            except (TypeError, ValueError):
+                kw.pop(k, None)
+    for k in ("sound_norm_refs", "enable_text_splitting", "do_sample"):
+        if k in kw and kw[k] is not None:
+            kw[k] = bool(kw[k])
+    lang = kw.pop("language", language if language is not None else "en")
+    split_sentences = kw.pop("split_sentences", True)
     model.tts_to_file(
         text=text,
         speaker_wav=ref_arg,
-        language=language,
+        language=lang,
         file_path=output_path,
+        split_sentences=split_sentences,
+        **kw,
     )
     log_event("xtts.synthesize.done", f"Wrote XTTS output: {output_path}")
     return output_path
@@ -125,7 +146,7 @@ def synthesize_segments(
             wav_path = _get_default_speaker()
 
         out = os.path.join(output_dir, f"seg_{i:04d}.wav")
-        synthesize(text, wav_path, out, language)
+        synthesize(text, wav_path, out, language=language)
         paths.append(out)
 
     return paths

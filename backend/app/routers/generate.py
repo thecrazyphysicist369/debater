@@ -2,6 +2,8 @@ import os
 import uuid
 import tempfile
 from datetime import datetime
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -13,8 +15,16 @@ from ..schemas import GenerateRequest, GenerateResponse
 from ..services import ollama
 from ..services.audio import parse_script_to_segments, stitch_audio_files, build_intro_narration
 from ..services.runtime_log import log_event
+from ..services.voice_metadata import inference_kwargs_for_engine, load_metadata, merge_defaults
 
 router = APIRouter()
+
+
+def _synth_kwargs_for_sample(sample: str | None, engine: str) -> dict:
+    if sample and Path(sample).is_file():
+        meta = load_metadata(Path(sample).parent)
+        return inference_kwargs_for_engine(meta, engine)
+    return merge_defaults(engine, "synthesis", None)
 
 
 def _norm_name(s: str) -> str:
@@ -108,7 +118,13 @@ async def generate_audio(req: GenerateRequest, db: AsyncSession = Depends(get_db
     if not first_voice:
         first_voice = next(iter(voice_map.values()), None)
     if first_voice:
+        narrator_engine = req.tts_engine
+        for vp in all_profiles:
+            if vp.sample_path == first_voice:
+                narrator_engine = vp.engine
+                break
         voice_map["_narrator"] = first_voice
+        tts_engine_map["_narrator"] = narrator_engine
 
     all_segments = [intro_segment] + segments
 
@@ -124,6 +140,7 @@ async def generate_audio(req: GenerateRequest, db: AsyncSession = Depends(get_db
 
         sample = voice_map.get(speaker)
         engine = tts_engine_map.get(speaker, req.tts_engine)
+        skw = _synth_kwargs_for_sample(sample, engine)
 
         try:
             if engine == "styletts2":
@@ -135,29 +152,30 @@ async def generate_audio(req: GenerateRequest, db: AsyncSession = Depends(get_db
             if sample:
                 if engine == "styletts2":
                     try:
-                        synth_style(text, sample, out_path)
+                        synth_style(text, sample, out_path, **skw)
                     except Exception as style_err:
                         log_event(
                             "generate.segment.fallback",
                             f"Segment {i} StyleTTS2 failed; fallback to XTTS: {style_err}",
                             level="warning",
                         )
-                        synth_xtts(text, sample, out_path)
+                        synth_xtts(text, sample, out_path, **skw)
                 else:
-                    synthesize(text, sample, out_path)
+                    synthesize(text, sample, out_path, **skw)
             else:
+                sk_default = _synth_kwargs_for_sample(None, engine)
                 if engine == "styletts2":
                     try:
-                        synth_style(text, "", out_path)
+                        synth_style(text, "", out_path, **sk_default)
                     except Exception as style_err:
                         log_event(
                             "generate.segment.fallback",
                             f"Segment {i} StyleTTS2 failed with default voice; fallback to XTTS: {style_err}",
                             level="warning",
                         )
-                        synth_xtts(text, "", out_path)
+                        synth_xtts(text, "", out_path, **sk_default)
                 else:
-                    synthesize(text, "", out_path)
+                    synthesize(text, "", out_path, **sk_default)
             audio_paths.append(out_path)
         except Exception as e:
             log_event("generate.segment.failed", f"Segment {i} failed ({speaker}/{engine}): {e}", level="error")

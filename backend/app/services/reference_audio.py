@@ -15,7 +15,13 @@ MAX_SINGLE_REF_SEC = 30.0
 SEGMENT_SEC = 28.0
 
 
-def build_reference_wav_list(voice_dir: Path, normalized_wav: Path) -> list[str]:
+def build_reference_wav_list(
+    voice_dir: Path,
+    normalized_wav: Path,
+    *,
+    segment_seconds: float | None = None,
+    max_single_ref_sec: float | None = None,
+) -> list[str]:
     """
     Return absolute paths to WAV(s) for XTTS conditioning.
     Short clips: single file. Long clips: multiple segment files under ref_segments/.
@@ -24,7 +30,12 @@ def build_reference_wav_list(voice_dir: Path, normalized_wav: Path) -> list[str]
     info = sf.info(str(normalized_wav))
     duration = float(info.duration)
 
-    if duration <= MAX_SINGLE_REF_SEC:
+    seg_sec = float(segment_seconds or SEGMENT_SEC)
+    seg_sec = max(5.0, min(seg_sec, 29.5))
+    single_cutoff = float(max_single_ref_sec if max_single_ref_sec is not None else MAX_SINGLE_REF_SEC)
+    single_cutoff = max(10.0, min(single_cutoff, 60.0))
+
+    if duration <= single_cutoff:
         return [str(normalized_wav)]
 
     seg_dir = voice_dir / "ref_segments"
@@ -45,7 +56,7 @@ def build_reference_wav_list(voice_dir: Path, normalized_wav: Path) -> list[str]
         "-f",
         "segment",
         "-segment_time",
-        str(SEGMENT_SEC),
+        str(seg_sec),
         "-reset_timestamps",
         "1",
         "-acodec",
