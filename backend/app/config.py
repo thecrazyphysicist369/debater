@@ -8,6 +8,10 @@ OUTPUTS_DIR = DATA_DIR / "outputs"
 MODELS_DIR = DATA_DIR / "models"
 DB_PATH = DATA_DIR / "debater.db"
 
+# Built React app (npm run build). When present, FastAPI serves the UI itself,
+# so no separate Vite dev server / extra console window is needed.
+FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
+
 VOICES_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 MODELS_DIR.mkdir(parents=True, exist_ok=True)

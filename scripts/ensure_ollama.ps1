@@ -10,14 +10,14 @@ try {
 
 Write-Host "  Ollama is not responding on http://127.0.0.1:11434"
 if (Get-Command ollama -ErrorAction SilentlyContinue) {
-    Write-Host "  Starting ollama serve in a new window..."
-    Start-Process cmd.exe -ArgumentList "/k", "ollama serve" -WindowStyle Normal
+    Write-Host "  Starting 'ollama serve' in the background (no window)..."
+    Start-Process ollama -ArgumentList "serve" -WindowStyle Hidden
     Start-Sleep -Seconds 5
     try {
         Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 8 | Out-Null
         Write-Host "  Ollama is up."
     } catch {
-        Write-Host "  Ollama may still be loading; keep that window open or use the Ollama system tray app."
+        Write-Host "  Ollama may still be loading in the background; it should be ready shortly."
     }
 } else {
     Write-Host "  Ollama CLI not in PATH. Install from https://ollama.com or start the Ollama desktop app."

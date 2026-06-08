@@ -12,7 +12,7 @@ The Debater takes your exported WhatsApp group chats, intelligently segments the
 
 2. **Detect Topics** — Select one or more dates and hit "Detect Topics." A local LLM (via Ollama) reads through the conversation and identifies distinct debate topics, the speakers involved, and a brief summary of each.
 
-3. **Clone Voices** — In the Voice Lab, upload a 10–20 second audio clip of each speaker. The app clones their voice using XTTS v2 or StyleTTS2, so the generated debate audio actually sounds like the real people.
+3. **Clone Voices** — In the Voice Lab, upload a 10–20 second audio clip of each speaker. The app clones their voice using XTTS v2 or StyleTTS2, so the generated debate audio actually sounds like the real people. You can optionally **optimize or fine-tune** each clone against the speaker's real audio, with a live loss curve and a Stop button (see [Voice Optimization & Fine-tuning](#voice-optimization--fine-tuning)).
 
 4. **Generate Debate Audio** — Pick your dates, topics, LLM, and TTS engine. The app cleans up typos and slang via the LLM, builds a natural script with an introduction narration ("The following debate is between X and Y. The topic is Z."), then synthesizes each speaker's lines with their cloned voice and stitches it all together into a single audio file.
 
@@ -155,19 +155,41 @@ ollama serve
 start.bat
 ```
 
-**Manual start:**
+This runs everything in **one console window**: it builds the React UI, starts Ollama in the background (no extra window), and launches the FastAPI backend, which also serves the UI. Your browser opens to **http://localhost:8000** automatically.
+
+| Command | What it does |
+|---|---|
+| `start.bat` | Build (if needed) and run. The window *is* the app — press `Ctrl+C` to stop. |
+| `start.bat --build` | Force a fresh UI build first (use after changing frontend code). |
+| `restart.bat` | Stop the running server and start again. Accepts `--build` too. |
+| `stop.bat` | Stop the server on port 8000 (use `stop.bat --ollama` to also stop Ollama). |
+
+**Manual start (production-style, single process):**
+```bash
+# Build the UI once (re-run after frontend changes)
+cd frontend
+npm run build
+
+# Run the backend — it serves both the API and the built UI
+cd ../backend
+.venv\Scripts\activate
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+Then open **http://localhost:8000** in your browser.
+
+**Frontend development (optional, with hot-reload):** If you're actively editing UI code and want live reload, run Vite separately. It proxies API calls to the backend on port 8000:
 ```bash
 # Terminal 1 — Backend
 cd backend
 .venv\Scripts\activate
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 
-# Terminal 2 — Frontend
+# Terminal 2 — Frontend dev server
 cd frontend
 npm run dev
 ```
-
-Then open **http://localhost:3000** in your browser.
+Then open **http://localhost:3000** (Vite dev server).
 
 ---
 
@@ -257,6 +279,50 @@ XTTS v2 from Coqui TTS uses a short reference audio clip (10–20 seconds) to ex
 
 StyleTTS2 uses a diffusion-based approach with style transfer. It takes a reference audio clip and transfers the speaking style to generated text. It tends to produce more expressive output but may require more VRAM. Both engines are interchangeable — you can pick which engine to use per voice profile.
 
+---
+
+## Voice Optimization & Fine-tuning
+
+Default zero-shot cloning is sometimes off on accent, pitch, prosody, or general "throw" of the speech. The Voice Lab can iteratively improve a clone against the speaker's *real* audio. In the **Add Voice** form, pick a mode before clicking the create button:
+
+| Mode | What it does | Cost |
+|---|---|---|
+| **Quick create** | One-shot clone (original behavior) | Instant |
+| **Optimize** | Black-box search over the engine's knobs, scored against your real voice | Minutes (GPU or CPU) |
+| **Fine-tune** | Real XTTS GPT fine-tune on the uploaded clip | GPU-only, slow |
+
+While a run is active, a live panel shows a **loss curve** (current vs best), the current/best parameters, and a **Stop & keep best** button that ends the run and applies the best result so far. The winning parameters are written into the profile and `preview.wav` is regenerated automatically.
+
+### Optimize (recommended)
+
+Important: XTTS v2 and StyleTTS2 are *zero-shot* cloning models — there are no per-speaker weights to train in normal use, and the knobs (temperature, top_p, repetition_penalty, speed, `gpt_cond_len`, StyleTTS2 `alpha`/`beta`/`diffusion_steps`/`embedding_scale`, etc.) are non-differentiable inference settings. Optimize therefore treats them as a **search space** and uses a black-box optimizer:
+
+1. A slice of your clip is held out as the comparison **target** (so the score isn't trivially perfect).
+2. Each iteration synthesizes the eval text, scores it against the target with a composite loss, and the optimizer proposes the next parameters.
+3. The best-scoring parameters are kept.
+
+**Optimizers (search strategies):** TPE (Bayesian), CMA-ES, Random, Grid — powered by [Optuna](https://optuna.org/).
+
+**Composite loss (weighted, each term toggleable):**
+
+| Term | Measures | How |
+|---|---|---|
+| Speaker similarity | Identity / timbre / accent | Cosine distance on XTTS's own speaker embedding (no extra download) |
+| Pitch / F0 | Intonation | `torchcrepe` F0 statistics |
+| MCD | Spectral envelope | Mel-cepstral distortion with DTW alignment (librosa) |
+| Prosody | Rate / energy | Voiced-ratio and RMS distance (librosa) |
+| Intelligibility | Garbled output guard | Whisper ASR (via `transformers`) + WER (`jiwer`) |
+
+**Tunable per run:** engine, strategy, iterations, early-stop patience, samples-per-trial (averages out XTTS randomness), seed, held-out fraction, eval text (defaults to a Hindi+English code-switch sentence), and the loss-term weights/toggles.
+
+### Fine-tune (experimental, XTTS only)
+
+Fine-tune performs a real Coqui XTTS GPT fine-tune: Whisper auto-transcribes your clip into an (audio, text) dataset, then trains for the configured epochs (with learning rate, batch size, grad-accum). Loss streams live; Stop saves the latest checkpoint. The fine-tuned checkpoint is stored under the profile and used for its preview. This needs a CUDA GPU and real time, and a single short clip yields limited, sometimes unstable gains — Optimize is usually the better first step.
+
+> Concurrency: only one optimization/fine-tune job runs at a time (the TTS models hold the GPU). Starting a second returns HTTP 409.
+
+> Note on Hindi+English: code-switching within one sentence is a base-model limitation. Optimization improves pitch/prosody/timbre and picks the best reference/language, but the deeper fix is per-segment language routing (planned).
+
 ### Audio Pipeline
 
 1. An intro narration is generated: *"The following debate is between X and Y. The topic is Z."*
@@ -275,6 +341,11 @@ StyleTTS2 uses a diffusion-based approach with style transfer. It takes a refere
 | `/api/topics/detect` | POST | Detect debate topics in selected dates |
 | `/api/voices/` | GET/POST | List or create voice profiles |
 | `/api/voices/{id}/preview` | POST | Preview a cloned voice with sample text |
+| `/api/training/optimize` | POST | Start a hyperparameter-optimization run for a voice |
+| `/api/training/finetune` | POST | Start an XTTS fine-tune run for a voice |
+| `/api/training/{job_id}/status` | GET | Poll a run's loss history and best parameters |
+| `/api/training/{job_id}/stop` | POST | Stop a run and keep the best result |
+| `/api/training/active` | GET | Get the currently running job, if any |
 | `/api/generate/` | POST | Generate full debate audio |
 | `/api/generate/history` | GET | List previous generations |
 | `/api/models/` | GET | List available Ollama models and TTS engines |
@@ -287,7 +358,7 @@ StyleTTS2 uses a diffusion-based approach with style transfer. It takes a refere
 the_debater/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py              # FastAPI app with CORS and static file serving
+│   │   ├── main.py              # FastAPI app: API, static files, and the built React UI
 │   │   ├── config.py            # Paths, database URL, Ollama URL
 │   │   ├── database.py          # Async SQLAlchemy engine and session
 │   │   ├── models.py            # ORM models (Chat, Message, VoiceProfile, etc.)
@@ -298,20 +369,24 @@ the_debater/
 │   │   │   ├── topics.py        # Topic detection endpoint
 │   │   │   ├── voices.py        # Voice profile CRUD
 │   │   │   ├── generate.py      # Audio generation pipeline
+│   │   │   ├── training.py      # Voice optimize / fine-tune jobs
 │   │   │   └── models.py        # Available models listing
 │   │   └── services/
 │   │       ├── ollama.py        # Ollama HTTP client
-│   │       ├── tts_xtts.py      # XTTS v2 synthesis wrapper
+│   │       ├── tts_xtts.py      # XTTS v2 synthesis + fine-tuned inference
 │   │       ├── tts_styletts.py  # StyleTTS2 synthesis wrapper
-│   │       └── audio.py         # Audio stitching and script parsing
+│   │       ├── audio.py         # Audio stitching and script parsing
+│   │       └── voice_optimize/  # Training engine: job manager, losses,
+│   │           #                  target prep, Optuna search, XTTS fine-tune
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
 │   │   ├── App.jsx              # Route definitions
 │   │   ├── main.jsx             # Entry point
 │   │   ├── api/client.js        # API client (Axios)
-│   │   ├── components/          # Reusable UI components
+│   │   ├── components/          # Reusable UI components (incl. TrainingPanel)
 │   │   └── pages/               # Dashboard, Voice Lab, Generate
+│   ├── dist/                    # Built UI (served by FastAPI; created by npm run build)
 │   ├── index.html
 │   ├── package.json
 │   └── vite.config.js
@@ -319,7 +394,9 @@ the_debater/
 │   ├── voices/                  # Voice samples and metadata
 │   └── outputs/                 # Generated audio files
 ├── README.md
-└── start.bat
+├── start.bat                    # Build + run everything in one window
+├── restart.bat                  # Stop and start again
+└── stop.bat                     # Stop the server
 ```
 
 ---

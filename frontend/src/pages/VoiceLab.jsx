@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo } from "react";
-import { Plus, Mic, AlertCircle, Settings2, ChevronDown, ChevronRight } from "lucide-react";
+import { Plus, Mic, AlertCircle, Settings2, ChevronDown, ChevronRight, Zap } from "lucide-react";
 import VoiceCard from "../components/VoiceCard";
 import AudioPlayer from "../components/AudioPlayer";
 import ModelSelector from "../components/ModelSelector";
+import TrainingPanel from "../components/TrainingPanel";
 import {
   listVoices,
   createVoice,
@@ -10,6 +11,9 @@ import {
   getVoiceDefaults,
   getVoice,
   patchVoice,
+  startOptimization,
+  startFinetune,
+  getActiveTraining,
 } from "../api/client";
 
 function deepClone(v) {
@@ -128,6 +132,129 @@ function StylettsSynthesisFields({ form, onChange }) {
   );
 }
 
+function ModePill({ active, label, hint, onClick, disabled }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="flex-1 rounded-xl border px-3 py-2 text-left transition-all disabled:opacity-40"
+      style={{
+        borderColor: active ? "var(--color-accent)" : "var(--color-border)",
+        backgroundColor: active ? "rgba(124,58,237,0.12)" : "var(--color-bg-input)",
+      }}
+    >
+      <div className="text-sm font-semibold" style={{ color: "var(--color-text-primary)" }}>{label}</div>
+      <div className="text-[10px] leading-tight mt-0.5" style={{ color: "var(--color-text-muted)" }}>{hint}</div>
+    </button>
+  );
+}
+
+function TrainingControls({ mode, engine, defaults, optForm, setOptForm, ftForm, setFtForm }) {
+  const td = defaults?.training;
+  if (!td) return null;
+
+  function patchOpt(k, v) {
+    setOptForm((p) => ({ ...p, [k]: v }));
+  }
+  function patchWeight(term, v) {
+    setOptForm((p) => ({ ...p, weights: { ...p.weights, [term]: v } }));
+  }
+  function patchEnabled(term, v) {
+    setOptForm((p) => ({ ...p, enabled: { ...p.enabled, [term]: v } }));
+  }
+  function patchFt(k, v) {
+    setFtForm((p) => ({ ...p, [k]: v }));
+  }
+
+  if (mode === "finetune") {
+    return (
+      <div className="space-y-4 rounded-xl border p-4" style={{ borderColor: "var(--color-border)" }}>
+        <p className="text-xs leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
+          Real XTTS GPT fine-tune on the uploaded clip (Whisper auto-transcribes it). GPU-only and time-intensive;
+          a single short clip gives limited gains. Loss streams live; Stop keeps the latest checkpoint.
+        </p>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <NumField label="epochs" k="epochs" value={ftForm.epochs} onChange={patchFt} min={1} max={200} />
+          <NumField label="batch_size" k="batch_size" value={ftForm.batch_size} onChange={patchFt} min={1} max={16} />
+          <NumField label="grad_accum" k="grad_accum" value={ftForm.grad_accum} onChange={patchFt} min={1} max={64} />
+          <NumField label="learning_rate" k="learning_rate" value={ftForm.learning_rate} onChange={patchFt} step={0.000001} min={0} />
+        </div>
+      </div>
+    );
+  }
+
+  // optimize mode
+  return (
+    <div className="space-y-4 rounded-xl border p-4" style={{ borderColor: "var(--color-border)" }}>
+      <p className="text-xs leading-relaxed" style={{ color: "var(--color-text-muted)" }}>
+        Black-box search over {engine === "styletts2" ? "StyleTTS2" : "XTTS"} knobs. Each iteration synthesizes the
+        eval text and scores it against a held-out slice of your clip; the optimizer keeps the best-sounding settings.
+      </p>
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+        <div className="flex flex-col gap-0.5">
+          <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>strategy (optimizer)</label>
+          <select
+            value={optForm.strategy}
+            onChange={(e) => patchOpt("strategy", e.target.value)}
+            className="rounded-lg border px-2 py-1.5 text-sm outline-none"
+            style={{ backgroundColor: "var(--color-bg-input)", borderColor: "var(--color-border)", color: "var(--color-text-primary)" }}
+          >
+            {td.strategies.map((s) => (
+              <option key={s.value} value={s.value}>{s.label}</option>
+            ))}
+          </select>
+        </div>
+        <NumField label="iterations (loops)" k="iterations" value={optForm.iterations} onChange={patchOpt} min={1} max={500} />
+        <NumField label="samples_per_trial" k="samples_per_trial" value={optForm.samples_per_trial} onChange={patchOpt} min={1} max={5} hint="Avg to tame randomness" />
+        <NumField label="patience (early stop)" k="patience" value={optForm.patience} onChange={patchOpt} min={0} max={100} hint="0 = off" />
+        <NumField label="seed" k="seed" value={optForm.seed} onChange={patchOpt} min={0} />
+        <NumField label="holdout_frac" k="holdout_frac" value={optForm.holdout_frac} onChange={patchOpt} step={0.05} min={0.1} max={0.5} />
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>eval text (synthesized each iteration)</label>
+        <textarea
+          rows={2}
+          value={optForm.eval_text}
+          onChange={(e) => patchOpt("eval_text", e.target.value)}
+          className="rounded-lg border px-2 py-1.5 text-sm outline-none resize-y"
+          style={{ backgroundColor: "var(--color-bg-input)", borderColor: "var(--color-border)", color: "var(--color-text-primary)" }}
+        />
+      </div>
+
+      <div className="space-y-2">
+        <p className="text-sm font-medium" style={{ color: "var(--color-text-secondary)" }}>Loss function (weighted terms)</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          {td.loss_terms.map((t) => (
+            <div key={t.key} className="flex items-center gap-2 rounded-lg border px-2 py-1.5" style={{ borderColor: "var(--color-border)" }}>
+              <input
+                type="checkbox"
+                checked={optForm.enabled?.[t.key] ?? t.enabled}
+                onChange={(e) => patchEnabled(t.key, e.target.checked)}
+              />
+              <span className="text-xs flex-1" style={{ color: "var(--color-text-secondary)" }}>{t.label}</span>
+              <input
+                type="number"
+                step={0.1}
+                min={0}
+                value={optForm.weights?.[t.key] ?? t.weight}
+                onChange={(e) => patchWeight(t.key, e.target.value === "" ? 0 : parseFloat(e.target.value))}
+                disabled={!(optForm.enabled?.[t.key] ?? t.enabled)}
+                className="w-16 rounded border px-1.5 py-1 text-xs outline-none disabled:opacity-40"
+                style={{ backgroundColor: "var(--color-bg-input)", borderColor: "var(--color-border)", color: "var(--color-text-primary)" }}
+              />
+            </div>
+          ))}
+        </div>
+        <p className="text-[10px]" style={{ color: "var(--color-text-muted)" }}>
+          The ASR term downloads Whisper on first use. Speaker-similarity reuses the XTTS encoder (no extra download).
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function VoiceLab() {
   const [voices, setVoices] = useState([]);
   const [showForm, setShowForm] = useState(false);
@@ -146,13 +273,46 @@ export default function VoiceLab() {
   const [editLoading, setEditLoading] = useState(false);
   const [editState, setEditState] = useState(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [trainMode, setTrainMode] = useState("quick");
+  const [optForm, setOptForm] = useState(null);
+  const [ftForm, setFtForm] = useState(null);
+  const [activeJobId, setActiveJobId] = useState(null);
 
   useEffect(() => {
     loadVoices();
     getVoiceDefaults()
       .then(setDefaults)
       .catch(() => {});
+    getActiveTraining()
+      .then((a) => {
+        if (a?.active && a.job_id) setActiveJobId(a.job_id);
+      })
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const td = defaults?.training;
+    if (!td) return;
+    setOptForm((prev) =>
+      prev || {
+        strategy: td.optimize.strategy,
+        iterations: td.optimize.iterations,
+        patience: td.optimize.patience,
+        samples_per_trial: td.optimize.samples_per_trial,
+        seed: td.optimize.seed,
+        asr_size: td.optimize.asr_size,
+        holdout_frac: td.optimize.holdout_frac,
+        eval_text: td.eval_text,
+        weights: Object.fromEntries(td.loss_terms.map((t) => [t.key, t.weight])),
+        enabled: Object.fromEntries(td.loss_terms.map((t) => [t.key, t.enabled])),
+      },
+    );
+    setFtForm((prev) => prev || { ...td.finetune });
+  }, [defaults]);
+
+  useEffect(() => {
+    if (trainMode === "finetune" && engine !== "xtts") setTrainMode("quick");
+  }, [engine, trainMode]);
 
   useEffect(() => {
     if (!defaults || !showForm) return;
@@ -189,11 +349,44 @@ export default function VoiceLab() {
     setIsCreating(true);
     setError("");
     try {
-      await createVoice(name.trim(), engine, file, {
+      const created = await createVoice(name.trim(), engine, file, {
         previewLanguage,
         creationParams: creationForm,
         synthesisParams: synthesisForm,
       });
+
+      if (trainMode !== "quick" && created?.id) {
+        try {
+          let job;
+          if (trainMode === "finetune") {
+            job = await startFinetune({
+              voice_id: created.id,
+              language: previewLanguage || "en",
+              ...ftForm,
+            });
+          } else {
+            job = await startOptimization({
+              voice_id: created.id,
+              language: previewLanguage || "en",
+              preview_language: previewLanguage || "en",
+              strategy: optForm.strategy,
+              iterations: Number(optForm.iterations),
+              patience: Number(optForm.patience),
+              samples_per_trial: Number(optForm.samples_per_trial),
+              seed: Number(optForm.seed),
+              holdout_frac: Number(optForm.holdout_frac),
+              asr_size: optForm.asr_size,
+              eval_text: optForm.eval_text,
+              weights: optForm.weights,
+              enabled: optForm.enabled,
+            });
+          }
+          if (job?.job_id) setActiveJobId(job.job_id);
+        } catch (jobErr) {
+          setError(jobErr.response?.data?.detail || "Could not start training job");
+        }
+      }
+
       setName("");
       setPreviewLanguage("en");
       setFile(null);
@@ -320,6 +513,17 @@ export default function VoiceLab() {
         </div>
       )}
 
+      {activeJobId && (
+        <TrainingPanel
+          jobId={activeJobId}
+          onComplete={() => loadVoices()}
+          onClose={() => {
+            setActiveJobId(null);
+            loadVoices();
+          }}
+        />
+      )}
+
       {showForm && (
         <form onSubmit={handleCreate} className="rounded-2xl border p-6 space-y-5" style={{ backgroundColor: "var(--color-bg-card)", borderColor: "var(--color-border)" }}>
           <h3 className="text-base font-semibold" style={{ color: "var(--color-text-primary)" }}>
@@ -400,6 +604,45 @@ export default function VoiceLab() {
             </div>
           </div>
 
+          <div className="space-y-2">
+            <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
+              On "Create Profile"
+            </label>
+            <div className="flex gap-2">
+              <ModePill
+                active={trainMode === "quick"}
+                label="Quick create"
+                hint="One-shot clone (current behaviour)"
+                onClick={() => setTrainMode("quick")}
+              />
+              <ModePill
+                active={trainMode === "optimize"}
+                label="Optimize"
+                hint="Tune knobs vs your real voice"
+                onClick={() => setTrainMode("optimize")}
+              />
+              <ModePill
+                active={trainMode === "finetune"}
+                label="Fine-tune"
+                hint={engine === "xtts" ? "Train XTTS (GPU, slow)" : "XTTS only"}
+                onClick={() => setTrainMode("finetune")}
+                disabled={engine !== "xtts"}
+              />
+            </div>
+          </div>
+
+          {trainMode !== "quick" && optForm && ftForm && (
+            <TrainingControls
+              mode={trainMode}
+              engine={engine}
+              defaults={defaults}
+              optForm={optForm}
+              setOptForm={setOptForm}
+              ftForm={ftForm}
+              setFtForm={setFtForm}
+            />
+          )}
+
           <button
             type="button"
             onClick={() => setShowAdvancedCreate(!showAdvancedCreate)}
@@ -459,10 +702,17 @@ export default function VoiceLab() {
             <button
               type="submit"
               disabled={isCreating || !name.trim() || !file}
-              className="px-5 py-2 rounded-xl text-sm font-semibold text-white transition-all disabled:opacity-40"
+              className="flex items-center gap-2 px-5 py-2 rounded-xl text-sm font-semibold text-white transition-all disabled:opacity-40"
               style={{ background: "linear-gradient(135deg, var(--color-accent), var(--color-purple))" }}
             >
-              {isCreating ? "Creating…" : "Create Profile"}
+              {trainMode !== "quick" && <Zap size={15} />}
+              {isCreating
+                ? "Creating…"
+                : trainMode === "optimize"
+                ? "Create & Optimize"
+                : trainMode === "finetune"
+                ? "Create & Fine-tune"
+                : "Create Profile"}
             </button>
           </div>
         </form>

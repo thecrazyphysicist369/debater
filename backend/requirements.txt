@@ -26,3 +26,14 @@ styletts2>=0.1.6
 transformers>=4.57.0,<5.0.0
 huggingface-hub>=0.34.0,<1.0
 tokenizers>=0.22.0,<0.23.0
+
+# Voice Lab training/optimization (Phase: Voice Lab Training Loop)
+# optuna     - black-box optimizers (TPE / CMA-ES / Random / Grid) for Option A
+# torchcrepe - pitch/F0 estimation for prosody loss
+# jiwer      - WER/CER computation for the intelligibility (ASR) loss
+# ASR uses Whisper via transformers (PyTorch only - avoids PyAV/CTranslate2
+#   native DLLs that some Windows security policies block).
+# Speaker-similarity uses XTTS's own speaker encoder (no extra dependency).
+optuna>=3.6.0
+torchcrepe>=0.0.23
+jiwer>=3.0.0

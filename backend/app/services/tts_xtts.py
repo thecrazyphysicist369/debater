@@ -62,6 +62,20 @@ def is_available() -> bool:
         return False
 
 
+def speaker_embedding(wav_path: str) -> "np.ndarray":
+    """Return XTTS's speaker embedding for a clip (used as a speaker-similarity judge).
+
+    Reuses the loaded XTTS speaker encoder so the optimization loss needs no extra
+    model/dependency.
+    """
+    model = _get_model()
+    xtts = getattr(getattr(model, "synthesizer", None), "tts_model", None)
+    if xtts is None or not hasattr(xtts, "get_conditioning_latents"):
+        raise RuntimeError("XTTS speaker encoder unavailable for embedding")
+    _gpt_cond, spk = xtts.get_conditioning_latents(audio_path=[wav_path])
+    return spk.squeeze().detach().cpu().numpy().astype(np.float32)
+
+
 def preload():
     """Pre-download and load the XTTS model into GPU memory."""
     _get_model()
@@ -158,6 +172,80 @@ def _get_default_speaker() -> str:
         return str(default)
     _create_silent_default(str(default))
     return str(default)
+
+
+# --- fine-tuned XTTS inference (Option C) -----------------------------------
+_ft_cache: dict[str, object] = {}
+
+
+def _load_finetuned(checkpoint_dir: str):
+    """Load a fine-tuned Xtts model from a checkpoint dir (cached by path)."""
+    if checkpoint_dir in _ft_cache:
+        return _ft_cache[checkpoint_dir]
+    from TTS.tts.configs.xtts_config import XttsConfig
+    from TTS.tts.models.xtts import Xtts
+
+    cp = Path(checkpoint_dir)
+    config_path = cp / "config.json"
+    vocab_path = cp / "vocab.json"
+    model_path = cp / "model.pth"
+    if not model_path.is_file():
+        # Trainer may store best_model.pth / checkpoint_*.pth
+        cands = sorted(cp.glob("best_model*.pth")) or sorted(cp.glob("checkpoint_*.pth"))
+        if cands:
+            model_path = cands[-1]
+    if not (config_path.is_file() and model_path.is_file()):
+        raise FileNotFoundError(f"Fine-tuned XTTS files missing in {checkpoint_dir}")
+
+    device = resolve_torch_device()
+    config = XttsConfig()
+    config.load_json(str(config_path))
+    model = Xtts.init_from_config(config)
+    model.load_checkpoint(
+        config,
+        checkpoint_path=str(model_path),
+        vocab_path=str(vocab_path) if vocab_path.is_file() else None,
+        use_deepspeed=False,
+    )
+    if device == "cuda":
+        model.cuda()
+    log_event("xtts.finetuned.loaded", f"Loaded fine-tuned XTTS from {model_path}")
+    _ft_cache[checkpoint_dir] = (model, config)
+    return _ft_cache[checkpoint_dir]
+
+
+def synthesize_finetuned(
+    text: str,
+    speaker_wav: str,
+    output_path: str,
+    checkpoint_dir: str,
+    language: str = "en",
+    **kwargs,
+) -> str:
+    model, _config = _load_finetuned(checkpoint_dir)
+    gpt_cond_latent, speaker_embedding = model.get_conditioning_latents(
+        audio_path=[speaker_wav],
+        gpt_cond_len=int(kwargs.get("gpt_cond_len", 6)),
+        max_ref_length=int(kwargs.get("max_ref_len", 30)),
+    )
+    out = model.inference(
+        text,
+        language,
+        gpt_cond_latent,
+        speaker_embedding,
+        temperature=float(kwargs.get("temperature", 0.75)),
+        length_penalty=float(kwargs.get("length_penalty", 1.0)),
+        repetition_penalty=float(kwargs.get("repetition_penalty", 10.0)),
+        top_k=int(kwargs.get("top_k", 50)),
+        top_p=float(kwargs.get("top_p", 0.85)),
+        speed=float(kwargs.get("speed", 1.0)),
+    )
+    wav = out["wav"]
+    if not isinstance(wav, np.ndarray):
+        wav = np.asarray(wav)
+    sf.write(output_path, wav, 24000)
+    log_event("xtts.finetuned.synth", f"Wrote fine-tuned XTTS output: {output_path}")
+    return output_path
 
 
 def _create_silent_default(path: str):

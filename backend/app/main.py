@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .services.win_ffmpeg_dlls import prepare_windows_ffmpeg_dlls
@@ -8,8 +9,8 @@ from .services.win_ffmpeg_dlls import prepare_windows_ffmpeg_dlls
 prepare_windows_ffmpeg_dlls()
 
 from .database import init_db
-from .config import OUTPUTS_DIR, VOICES_DIR
-from .routers import chats, topics, voices, generate, models
+from .config import OUTPUTS_DIR, VOICES_DIR, FRONTEND_DIST
+from .routers import chats, topics, voices, generate, models, training
 
 
 @asynccontextmanager
@@ -36,8 +37,31 @@ app.include_router(topics.router, prefix="/api/topics", tags=["topics"])
 app.include_router(voices.router, prefix="/api/voices", tags=["voices"])
 app.include_router(generate.router, prefix="/api/generate", tags=["generate"])
 app.include_router(models.router, prefix="/api/models", tags=["models"])
+app.include_router(training.router, prefix="/api/training", tags=["training"])
 
 
 @app.get("/api/health")
 async def health():
     return {"status": "ok"}
+
+
+# Serve the built React app from FastAPI (single process, single port).
+# Run `npm run build` in frontend/ to produce frontend/dist. During UI
+# development you can still use `npm run dev` (Vite) on port 3000.
+if FRONTEND_DIST.exists():
+    _INDEX_HTML = FRONTEND_DIST / "index.html"
+
+    @app.get("/")
+    async def _spa_index():
+        return FileResponse(_INDEX_HTML)
+
+    @app.get("/{full_path:path}")
+    async def _spa_fallback(full_path: str):
+        # Let the API/static mounts own their prefixes; anything unknown there is a real 404.
+        if full_path.startswith(("api/", "audio/", "voice-samples/")):
+            raise HTTPException(status_code=404)
+        target = (FRONTEND_DIST / full_path).resolve()
+        if FRONTEND_DIST in target.parents and target.is_file():
+            return FileResponse(target)
+        # Unknown path -> let React Router handle it client-side.
+        return FileResponse(_INDEX_HTML)

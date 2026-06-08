@@ -185,3 +185,28 @@ export async function getTtsLocations() {
   const { data } = await api.get("/models/tts/locations");
   return data;
 }
+
+export async function startOptimization(config) {
+  const { data } = await api.post("/training/optimize", config);
+  return data;
+}
+
+export async function startFinetune(config) {
+  const { data } = await api.post("/training/finetune", config);
+  return data;
+}
+
+export async function getTrainingStatus(jobId) {
+  const { data } = await api.get(`/training/${jobId}/status`);
+  return data;
+}
+
+export async function stopTraining(jobId) {
+  const { data } = await api.post(`/training/${jobId}/stop`);
+  return data;
+}
+
+export async function getActiveTraining() {
+  const { data } = await api.get("/training/active");
+  return data;
+}

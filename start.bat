@@ -11,24 +11,23 @@ echo.
 set "BASE_DIR=%~dp0"
 cd /d "%BASE_DIR%"
 
+rem  Flags:
+rem    --build   force a fresh frontend build (use after changing UI code)
+rem    --fresh   stop any backend already running on port 8000 first
+set "FORCE_BUILD=0"
 set "FRESH=0"
+:parse_args
+if /I "%~1"=="--build" set "FORCE_BUILD=1"
 if /I "%~1"=="--fresh" set "FRESH=1"
+if not "%~1"=="" ( shift & goto parse_args )
 
 if "%FRESH%"=="1" (
-    echo  Fresh mode: stopping existing dev servers ^(ports 8000, 3000^)...
+    echo  Fresh mode: stopping any server on port 8000...
     powershell -NoProfile -ExecutionPolicy Bypass -File "%BASE_DIR%scripts\stop_dev_servers.ps1"
-    timeout /t 2 /nobreak >nul
-) else (
-    echo  Reuse mode: keep running dev servers if already up.
-    echo  Tip: run start.bat --fresh to force restart both backend/frontend.
+    timeout /t 1 /nobreak >nul
 )
 
-echo.
 echo  Checking prerequisites...
-echo.
-
-echo  Checking Ollama ^(needed for LLM: topics, script cleaning^)...
-powershell -NoProfile -ExecutionPolicy Bypass -File "%BASE_DIR%scripts\ensure_ollama.ps1"
 echo.
 
 where python >nul 2>nul
@@ -44,6 +43,10 @@ if %errorlevel% neq 0 (
     pause
     exit /b 1
 )
+
+echo  Ensuring Ollama is running (hidden, for LLM features)...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%BASE_DIR%scripts\ensure_ollama.ps1"
+echo.
 
 if not exist "backend\.venv" (
     echo  Backend virtual environment not found. Creating...
@@ -64,33 +67,49 @@ if not exist "frontend\node_modules" (
     cd /d "%BASE_DIR%"
 )
 
+rem  Build the React app so FastAPI can serve it (no separate Vite window).
+if "%FORCE_BUILD%"=="1" (
+    echo  Rebuilding frontend ^(--build^)...
+    cd /d "%BASE_DIR%frontend"
+    call npm run build
+    cd /d "%BASE_DIR%"
+) else (
+    if not exist "frontend\dist\index.html" (
+        echo  Building frontend ^(first run^)...
+        cd /d "%BASE_DIR%frontend"
+        call npm run build
+        cd /d "%BASE_DIR%"
+    ) else (
+        echo  Using existing frontend build ^(run start.bat --build to refresh UI^).
+    )
+)
+
 echo.
 netstat -ano | findstr ":8000" | findstr "LISTENING" >nul
-if %errorlevel% neq 0 (
-    echo  Starting backend server ^(uvicorn --reload^)...
-    start "Debater Backend" cmd /k "cd /d %BASE_DIR%backend && call .venv\Scripts\activate.bat && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
-    timeout /t 2 /nobreak >nul
-) else (
-    echo  Backend already running on port 8000. Reusing existing process.
+if %errorlevel% equ 0 (
+    echo  A server is already running on port 8000.
+    echo  Run "restart.bat" or "start.bat --fresh" to restart it.
+    echo.
+    start "" http://localhost:8000
+    echo  Opened http://localhost:8000
+    pause
+    exit /b 0
 )
 
-netstat -ano | findstr ":3000" | findstr "LISTENING" >nul
-if %errorlevel% neq 0 (
-    echo  Starting frontend dev server...
-    start "Debater Frontend" cmd /k "cd /d %BASE_DIR%frontend && npm run dev"
-    timeout /t 2 /nobreak >nul
-) else (
-    echo  Frontend already running on port 3000. Reusing existing process.
-)
+rem  Open the browser shortly after the server starts (hidden helper, no window).
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Job { Start-Sleep -Seconds 4; Start-Process 'http://localhost:8000' } | Out-Null" >nul 2>nul
 
-echo.
 echo  ============================================
-echo   App is available at http://localhost:3000
+echo   The Debater is starting at http://localhost:8000
+echo   This window IS the app. Press Ctrl+C to stop it.
+echo   To restart later, just run start.bat again.
 echo  ============================================
 echo.
 
-start "" http://localhost:3000
-echo  Press any key to close this launcher.
-echo  Running services keep using their existing windows.
-pause >nul
+cd /d "%BASE_DIR%backend"
+call .venv\Scripts\activate.bat
+uvicorn app.main:app --host 0.0.0.0 --port 8000
 
+echo.
+echo  The Debater has stopped.
+pause

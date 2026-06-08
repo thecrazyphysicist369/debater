@@ -81,6 +81,33 @@ class VoiceProfileUpdate(BaseModel):
     synthesis_params: dict[str, dict[str, Any]] | None = None
 
 
+class OptimizeRequest(BaseModel):
+    voice_id: int
+    strategy: str = "tpe"
+    iterations: int = 60
+    patience: int = 0
+    time_budget: float | None = None
+    samples_per_trial: int = 2
+    seed: int = 1234
+    weights: dict[str, float] | None = None
+    enabled: dict[str, bool] | None = None
+    eval_text: str | None = None
+    asr_size: str = "small"
+    language: str = "en"
+    holdout_frac: float = 0.3
+    space: dict[str, dict[str, Any]] | None = None
+    preview_language: str | None = None
+
+
+class FinetuneRequest(BaseModel):
+    voice_id: int
+    epochs: int = 6
+    batch_size: int = 3
+    grad_accum: int = 8
+    learning_rate: float = 5e-6
+    language: str = "en"
+
+
 class OllamaModel(BaseModel):
     name: str
     size: str

@@ -112,6 +112,66 @@ def inference_kwargs_for_engine(meta: dict[str, Any], engine: str) -> dict[str, 
     return dict(sp)
 
 
+_LOSS_LABELS = {
+    "speaker": "Speaker similarity (identity / timbre / accent)",
+    "pitch": "Pitch / F0 match (intonation)",
+    "mcd": "Spectral match (MCD)",
+    "prosody": "Prosody (rate / energy)",
+    "asr": "Intelligibility (ASR WER)",
+}
+
+
+def training_defaults_payload() -> dict[str, Any]:
+    """Defaults + search-space metadata for the Voice Lab training UI."""
+    from .voice_optimize.losses import DEFAULT_WEIGHTS, TERMS
+    from .voice_optimize.search import (
+        DEFAULT_EVAL_TEXT,
+        _STYLETTS_SPECS,
+        _XTTS_SPECS,
+    )
+
+    def _specs(lst: list[Any]) -> list[dict[str, Any]]:
+        return [
+            {"name": s.name, "kind": s.kind, "min": s.low, "max": s.high, "bucket": s.bucket}
+            for s in lst
+        ]
+
+    return {
+        "strategies": [
+            {"value": "tpe", "label": "TPE (Bayesian)"},
+            {"value": "cmaes", "label": "CMA-ES"},
+            {"value": "random", "label": "Random search"},
+            {"value": "grid", "label": "Grid search"},
+        ],
+        "loss_terms": [
+            {
+                "key": t,
+                "label": _LOSS_LABELS.get(t, t),
+                "weight": DEFAULT_WEIGHTS.get(t, 0.0),
+                "enabled": DEFAULT_WEIGHTS.get(t, 0.0) > 0,
+            }
+            for t in TERMS
+        ],
+        "optimize": {
+            "strategy": "tpe",
+            "iterations": 60,
+            "patience": 0,
+            "samples_per_trial": 2,
+            "seed": 1234,
+            "asr_size": "small",
+            "holdout_frac": 0.3,
+        },
+        "finetune": {
+            "epochs": 6,
+            "batch_size": 3,
+            "grad_accum": 8,
+            "learning_rate": 5e-6,
+        },
+        "eval_text": DEFAULT_EVAL_TEXT,
+        "space": {"xtts": _specs(_XTTS_SPECS), "styletts2": _specs(_STYLETTS_SPECS)},
+    }
+
+
 def public_defaults_payload() -> dict[str, Any]:
     return {
         "xtts": {
@@ -132,4 +192,5 @@ def public_defaults_payload() -> dict[str, Any]:
                 "embedding_scale emotion vs neutrality; long_t for long-form consistency.",
             },
         },
+        "training": training_defaults_payload(),
     }
