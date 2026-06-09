@@ -22,6 +22,8 @@ export default function VoiceCard({ voice, onDelete, onPlay, onEdit }) {
   };
 
   const hasPreview = Boolean(voice.preview_audio_url);
+  const methodLabel = voice.creation_method_label || "Quick create";
+  const optimizerLabel = voice.optimizer_label;
 
   return (
     <div
@@ -40,17 +42,23 @@ export default function VoiceCard({ voice, onDelete, onPlay, onEdit }) {
             <p className="font-semibold text-sm truncate" style={{ color: "var(--color-text-primary)" }}>
               {voice.name}
             </p>
-            <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-              <Cpu size={11} style={{ color: "var(--color-text-muted)" }} />
-              <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                {voice.engine === "xtts" ? "XTTS v2" : "StyleTTS2"}
-              </span>
-              {voice.tags?.length > 0 && (
-                <span className="text-[10px] truncate max-w-[140px]" style={{ color: "var(--color-accent)" }}>
-                  {voice.tags.join(" · ")}
-                </span>
+            <div className="flex items-center gap-1.5 mt-0.5 flex-wrap text-[11px]" style={{ color: "var(--color-text-muted)" }}>
+              <Cpu size={11} className="shrink-0" />
+              <span>{voice.engine === "xtts" ? "XTTS v2" : "StyleTTS2"}</span>
+              <span className="opacity-40">·</span>
+              <span>{methodLabel}</span>
+              {optimizerLabel && (
+                <>
+                  <span className="opacity-40">·</span>
+                  <span>{optimizerLabel}</span>
+                </>
               )}
             </div>
+            {voice.tags?.length > 0 && (
+              <p className="text-[10px] mt-0.5 truncate max-w-[200px]" style={{ color: "var(--color-accent)" }}>
+                {voice.tags.join(" · ")}
+              </p>
+            )}
           </div>
         </div>
 

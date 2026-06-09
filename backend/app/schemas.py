@@ -66,6 +66,10 @@ class VoiceProfileResponse(BaseModel):
     preview_audio_url: str | None = None
     tags: list[str] = Field(default_factory=list)
     preview_language: str = "en"
+    creation_method: str = "quick"
+    creation_method_label: str = "Quick create"
+    optimizer: str | None = None
+    optimizer_label: str | None = None
 
 
 class VoiceProfileDetail(VoiceProfileResponse):
@@ -92,6 +96,7 @@ class OptimizeRequest(BaseModel):
     weights: dict[str, float] | None = None
     enabled: dict[str, bool] | None = None
     eval_text: str | None = None
+    eval_mode: str = "match_target"  # "match_target" auto-transcribes the held-out slice
     asr_size: str = "small"
     language: str = "en"
     holdout_frac: float = 0.3

@@ -127,6 +127,12 @@ def synthesize(text: str, speaker_wav: str, output_path: str, language: str | No
             kw[k] = bool(kw[k])
     lang = kw.pop("language", language if language is not None else "en")
     split_sentences = kw.pop("split_sentences", True)
+    _XTTS_ALLOWED = frozenset({
+        "temperature", "length_penalty", "repetition_penalty", "top_k", "top_p",
+        "speed", "do_sample", "num_beams", "enable_text_splitting",
+        "gpt_cond_len", "gpt_cond_chunk_len", "max_ref_len", "sound_norm_refs",
+    })
+    kw = {k: v for k, v in kw.items() if k in _XTTS_ALLOWED}
     model.tts_to_file(
         text=text,
         speaker_wav=ref_arg,

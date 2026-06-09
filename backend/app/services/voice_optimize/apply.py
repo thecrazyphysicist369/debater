@@ -20,6 +20,7 @@ from ..voice_metadata import (
     inference_kwargs_for_engine,
     load_metadata,
     save_metadata,
+    set_provenance,
 )
 
 _XTTS_CREATION_KEYS = {
@@ -41,6 +42,8 @@ def apply_best_params(
     best_params: dict[str, Any] | None,
     *,
     preview_language: str | None = None,
+    provenance_method: str | None = None,
+    optimizer: str | None = None,
 ) -> dict[str, Any]:
     meta = load_metadata(voice_dir)
     ensure_metadata_defaults(meta, engine)
@@ -54,6 +57,8 @@ def apply_best_params(
         else:
             sp[k] = v
     ensure_metadata_defaults(meta, engine)
+    if provenance_method:
+        set_provenance(meta, provenance_method, optimizer=optimizer)
     save_metadata(voice_dir, meta)
     return meta
 

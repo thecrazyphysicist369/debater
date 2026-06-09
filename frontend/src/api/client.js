@@ -103,13 +103,15 @@ export async function createVoice(
   name,
   engine,
   file,
-  { previewLanguage = "en", creationParams, synthesisParams } = {},
+  { previewLanguage = "en", creationMethod = "quick", optimizer, creationParams, synthesisParams } = {},
 ) {
   const form = new FormData();
   form.append("name", name);
   form.append("engine", engine);
   form.append("file", file);
   form.append("preview_language", (previewLanguage || "en").trim().toLowerCase());
+  form.append("creation_method", creationMethod || "quick");
+  if (optimizer) form.append("optimizer", optimizer);
   const engineKey = engine === "styletts2" ? "styletts2" : "xtts";
   if (creationParams && Object.keys(creationParams).length > 0) {
     form.append("creation_params_json", JSON.stringify({ [engineKey]: creationParams }));

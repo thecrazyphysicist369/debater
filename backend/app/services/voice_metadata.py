@@ -6,6 +6,22 @@ import json
 from pathlib import Path
 from typing import Any
 
+# How a voice profile was produced (stored under metadata["provenance"]).
+PROVENANCE_METHODS = ("quick", "optimize", "finetune")
+METHOD_LABELS = {
+    "quick": "Quick create",
+    "optimize": "Optimized",
+    "finetune": "Fine-tuned",
+}
+OPTIMIZER_LABELS = {
+    "tpe": "TPE",
+    "cmaes": "CMA-ES",
+    "cma-es": "CMA-ES",
+    "cma": "CMA-ES",
+    "random": "Random search",
+    "grid": "Grid search",
+}
+
 # --- XTTS (Coqui) — see TTS/tts/models/xtts.py synthesize / inference ---
 DEFAULT_XTTS_CREATION = {
     # Passed to clone_voice / get_conditioning_latents via synthesize → voice_settings
@@ -160,6 +176,7 @@ def training_defaults_payload() -> dict[str, Any]:
             "seed": 1234,
             "asr_size": "small",
             "holdout_frac": 0.3,
+            "eval_mode": "match_target",
         },
         "finetune": {
             "epochs": 6,
@@ -169,6 +186,80 @@ def training_defaults_payload() -> dict[str, Any]:
         },
         "eval_text": DEFAULT_EVAL_TEXT,
         "space": {"xtts": _specs(_XTTS_SPECS), "styletts2": _specs(_STYLETTS_SPECS)},
+    }
+
+
+def normalize_optimizer(strategy: str | None) -> str | None:
+    if not strategy:
+        return None
+    key = str(strategy).lower().replace("_", "-")
+    if key in ("cma-es", "cma"):
+        return "cmaes"
+    if key in OPTIMIZER_LABELS:
+        return key
+    return key
+
+
+def optimizer_label(strategy: str | None) -> str | None:
+    key = normalize_optimizer(strategy)
+    if not key:
+        return None
+    return OPTIMIZER_LABELS.get(key, key.upper())
+
+
+def set_provenance(
+    meta: dict[str, Any],
+    method: str,
+    *,
+    optimizer: str | None = None,
+) -> dict[str, Any]:
+    """Record how this profile was created or last successfully trained."""
+    method = method if method in PROVENANCE_METHODS else "quick"
+    prov: dict[str, Any] = {"method": method}
+    opt = normalize_optimizer(optimizer)
+    if method == "optimize" and opt:
+        prov["optimizer"] = opt
+    meta["provenance"] = prov
+    return meta
+
+
+def _infer_provenance(meta: dict[str, Any], voice_dir: Path) -> dict[str, Any]:
+    """Best-effort provenance for profiles created before provenance was tracked."""
+    if isinstance(meta.get("finetune"), dict):
+        return {"method": "finetune"}
+    runs = voice_dir / "training_runs"
+    if runs.is_dir():
+        finetune = sorted(runs.glob("finetune_*"), reverse=True)
+        if finetune:
+            return {"method": "finetune"}
+        optimize = sorted(runs.glob("optimize_*"), reverse=True)
+        if optimize:
+            prov: dict[str, Any] = {"method": "optimize"}
+            cfg_path = optimize[0] / "config.json"
+            if cfg_path.is_file():
+                try:
+                    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+                    opt = normalize_optimizer(cfg.get("strategy"))
+                    if opt:
+                        prov["optimizer"] = opt
+                except (OSError, json.JSONDecodeError):
+                    pass
+            return prov
+    return {"method": "quick"}
+
+
+def provenance_payload(meta: dict[str, Any], voice_dir: Path | None = None) -> dict[str, Any]:
+    """API-facing provenance labels for voice list cards."""
+    raw = meta.get("provenance")
+    if not isinstance(raw, dict) or raw.get("method") not in PROVENANCE_METHODS:
+        raw = _infer_provenance(meta, voice_dir) if voice_dir else {"method": "quick"}
+    method = str(raw.get("method", "quick"))
+    opt_key = normalize_optimizer(raw.get("optimizer"))
+    return {
+        "creation_method": method,
+        "creation_method_label": METHOD_LABELS.get(method, method),
+        "optimizer": opt_key,
+        "optimizer_label": optimizer_label(opt_key) if method == "optimize" else None,
     }
 
 

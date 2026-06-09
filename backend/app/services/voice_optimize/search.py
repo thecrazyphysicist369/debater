@@ -39,7 +39,7 @@ class ParamSpec:
 
 # Default search ranges per engine. Bounds can be overridden per-run via config["space"].
 _XTTS_SPECS = [
-    ParamSpec("temperature", "float", 0.3, 1.1),
+    ParamSpec("temperature", "float", 0.3, 0.85),
     ParamSpec("top_p", "float", 0.5, 0.95),
     ParamSpec("top_k", "int", 10, 80),
     ParamSpec("repetition_penalty", "float", 1.0, 15.0),
@@ -181,11 +181,29 @@ def run_optimization(job: Job, ctx: dict[str, Any]) -> None:
     asr_size = cfg.get("asr_size", "small")
     language = cfg.get("language", "en")
     holdout_frac = float(cfg.get("holdout_frac", 0.3))
+    # "match_target" (default) auto-transcribes the held-out slice so the synthesized
+    # audio speaks the same words as the target, making MCD/ASR/speaker comparable.
+    eval_mode = (cfg.get("eval_mode") or "match_target").lower()
 
     job.set_running("Preparing target audio…")
     bundle = prepare_target(sample_path, run_dir, enabled, holdout_frac=holdout_frac)
     if bundle.overlap:
         job.set_message("Clip too short to hold out; scoring against full clip.")
+
+    if eval_mode == "match_target":
+        job.set_message("Transcribing target slice to match eval text…")
+        try:
+            matched = L.transcribe(bundle.target_path, size=asr_size)
+            matched = (matched or "").strip()
+            if len(matched) >= 3:
+                eval_text = matched
+                log_event("train.optimize.eval_text", f"Matched eval text from target: {eval_text!r}")
+                job.set_message(f'Eval text matched to your clip: "{eval_text[:90]}"')
+            else:
+                job.set_message("Target transcript too short; using provided eval text.")
+        except Exception as e:  # noqa: BLE001
+            log_event("train.optimize.eval_text_failed", f"Target transcription failed: {e}", level="warning")
+            job.set_message("Could not transcribe target; using provided eval text.")
 
     specs = build_specs(engine, cfg.get("space"))
     sampler, grid = _make_sampler(strategy, seed, specs)
@@ -210,13 +228,20 @@ def run_optimization(job: Job, ctx: dict[str, Any]) -> None:
         params = _suggest(trial, specs)
         n = trial.number + 1
         kwargs = _build_kwargs(engine, params, language)
+        best_so_far = state["best"]
+        if best_so_far == float("inf"):
+            job.set_message(f"Iteration {n}/{iterations}…")
+        else:
+            job.set_message(f"Iteration {n}/{iterations} · best {best_so_far:.4f}")
 
         sample_losses: list[float] = []
         sample_comps: list[dict[str, float]] = []
         for s in range(samples_per_trial):
             if job.should_stop():
                 break
-            _seed_everything(seed + n * 100 + s)
+            # Common random numbers: same seed set every trial so loss differences
+            # reflect the parameters, not sampling luck.
+            _seed_everything(seed + s)
             try:
                 _synthesize(engine, eval_text, bundle.reference_path, str(trial_wav), kwargs)
                 loss, comps = L.composite_loss(
@@ -285,7 +310,14 @@ def run_optimization(job: Job, ctx: dict[str, Any]) -> None:
     if best_params:
         job.set_message("Applying best parameters and rendering preview…")
         try:
-            meta = apply_best_params(voice_dir, engine, best_params, preview_language=cfg.get("preview_language"))
+            meta = apply_best_params(
+                voice_dir,
+                engine,
+                best_params,
+                preview_language=cfg.get("preview_language"),
+                provenance_method="optimize",
+                optimizer=strategy,
+            )
             render_preview(voice_dir, engine, sample_path, meta)
             job.set_preview(preview_url_for(voice_dir.name))
             job.force_best(job.best_loss, best_params)

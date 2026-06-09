@@ -1,6 +1,7 @@
 """Voice Lab training endpoints: optimize, fine-tune, status, stop, active."""
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -38,12 +39,24 @@ def _run_dir(profile: VoiceProfile, mode: str) -> Path:
     return VOICES_DIR / profile.name / "training_runs" / f"{mode}_{stamp}"
 
 
+def _persist_run_config(run_dir: Path, config: dict) -> None:
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "config.json").write_text(
+            json.dumps(config, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
 @router.post("/optimize")
 async def start_optimize(body: OptimizeRequest, db: AsyncSession = Depends(get_db)):
     profile = await _get_profile(body.voice_id, db)
     voice_dir = VOICES_DIR / profile.name
     run_dir = _run_dir(profile, "optimize")
     config = body.model_dump()
+    _persist_run_config(run_dir, config)
     ctx = {
         "engine": profile.engine,
         "sample_path": profile.sample_path,
@@ -79,6 +92,7 @@ async def start_finetune(body: FinetuneRequest, db: AsyncSession = Depends(get_d
     voice_dir = VOICES_DIR / profile.name
     run_dir = _run_dir(profile, "finetune")
     config = body.model_dump()
+    _persist_run_config(run_dir, config)
     ctx = {
         "engine": "xtts",
         "sample_path": profile.sample_path,

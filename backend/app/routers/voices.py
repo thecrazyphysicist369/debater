@@ -24,8 +24,10 @@ from ..services.voice_metadata import (
     inference_kwargs_for_engine,
     load_metadata,
     merge_defaults,
+    provenance_payload,
     public_defaults_payload,
     save_metadata,
+    set_provenance,
 )
 
 ALLOWED_AUDIO_EXTENSIONS = {
@@ -87,7 +89,6 @@ def _render_voice_preview(profile: VoiceProfile, voice_dir: Path, meta: dict) ->
     meta["preview_language"] = preview_lang
     preview_text = preview_text_for_language(preview_lang)
     kwargs = inference_kwargs_for_engine(meta, profile.engine)
-    kwargs["language"] = xtts_language_for_preview(preview_lang)
     out_path = _preview_file(voice_dir)
     prev = out_path.exists()
     log_event(
@@ -98,6 +99,7 @@ def _render_voice_preview(profile: VoiceProfile, voice_dir: Path, meta: dict) ->
         if profile.engine == "xtts":
             from ..services.tts_xtts import synthesize
 
+            kwargs["language"] = xtts_language_for_preview(preview_lang)
             synthesize(preview_text, profile.sample_path, str(out_path), **kwargs)
         else:
             from ..services.tts_styletts import synthesize as synth_style
@@ -111,7 +113,9 @@ def _render_voice_preview(profile: VoiceProfile, voice_dir: Path, meta: dict) ->
                     f"StyleTTS2 failed for '{profile.name}', falling back to XTTS: {style_err}",
                     level="warning",
                 )
-                synth_xtts(preview_text, profile.sample_path, str(out_path), **kwargs)
+                xtts_kwargs = inference_kwargs_for_engine(meta, "xtts")
+                xtts_kwargs["language"] = xtts_language_for_preview(preview_lang)
+                synth_xtts(preview_text, profile.sample_path, str(out_path), **xtts_kwargs)
     except Exception:
         if out_path.is_file():
             try:
@@ -131,6 +135,7 @@ def _voice_response_row(profile: VoiceProfile) -> VoiceProfileResponse:
     tags = [str(t) for t in tags]
     preview_url = _preview_rel_url(profile.name) if _preview_file(vd).is_file() else None
     preview_lang = normalize_preview_language(meta.get("preview_language"))
+    prov = provenance_payload(meta, vd)
     return VoiceProfileResponse(
         id=profile.id,
         name=profile.name,
@@ -140,6 +145,7 @@ def _voice_response_row(profile: VoiceProfile) -> VoiceProfileResponse:
         preview_audio_url=preview_url,
         tags=tags,
         preview_language=preview_lang,
+        **prov,
     )
 
 
@@ -154,6 +160,8 @@ async def create_voice(
     engine: str = Form("xtts"),
     file: UploadFile = File(...),
     preview_language: str = Form("en"),
+    creation_method: str = Form("quick"),
+    optimizer: str | None = Form(None),
     creation_params_json: str | None = Form(None),
     synthesis_params_json: str | None = Form(None),
     db: AsyncSession = Depends(get_db),
@@ -257,6 +265,7 @@ async def create_voice(
                 meta.setdefault("synthesis_params", {}).setdefault(eng, {}).update(payload)
 
     ensure_metadata_defaults(meta, engine)
+    set_provenance(meta, creation_method, optimizer=optimizer)
 
     profile = VoiceProfile(
         name=name,

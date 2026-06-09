@@ -267,7 +267,7 @@ def run_finetune(job: Job, ctx: dict[str, Any]) -> None:
     _assemble_checkpoint(train_out, base, dest)
 
     # Register checkpoint in metadata and render a preview with the fine-tuned model.
-    from ..voice_metadata import ensure_metadata_defaults, load_metadata, save_metadata
+    from ..voice_metadata import ensure_metadata_defaults, load_metadata, save_metadata, set_provenance
     from ...config import (
         normalize_preview_language,
         preview_text_for_language,
@@ -278,6 +278,7 @@ def run_finetune(job: Job, ctx: dict[str, Any]) -> None:
     meta = load_metadata(voice_dir)
     ensure_metadata_defaults(meta, "xtts")
     meta["finetune"] = {"engine": "xtts", "checkpoint_dir": str(dest.resolve())}
+    set_provenance(meta, "finetune")
     save_metadata(voice_dir, meta)
 
     preview_lang = normalize_preview_language(meta.get("preview_language"))

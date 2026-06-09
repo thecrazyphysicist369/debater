@@ -40,14 +40,24 @@ def _get_model():
                 del os.environ["CUDA_VISIBLE_DEVICES"]
         else:
             os.environ["CUDA_VISIBLE_DEVICES"] = ""
-        from styletts2 import tts as StyleTTS2
+
+        # StyleTTS2 checkpoints use pickle globals incompatible with PyTorch 2.6+
+        # weights_only=True default. Patch torch.load for the duration of init.
+        import torch
+        _original_torch_load = torch.load
+        torch.load = lambda *a, **kw: _original_torch_load(*a, **{**kw, "weights_only": False})
+
+        from styletts2.tts import StyleTTS2
         _model = StyleTTS2()
+
+        torch.load = _original_torch_load
         _loaded = True
         log_event("styletts.ready", f"StyleTTS2 model ready on {_styletts_device}")
     except Exception as e:
         _error = str(e)
         _loaded = False
         log_event("styletts.error", f"StyleTTS2 init failed: {e}", level="error")
+        torch.load = _original_torch_load
         raise
     finally:
         _loading = False
@@ -62,7 +72,7 @@ def _get_model():
 
 def is_available() -> bool:
     try:
-        import styletts2  # noqa: F401
+        from styletts2.tts import StyleTTS2  # noqa: F401
         return True
     except ImportError:
         return False

@@ -213,14 +213,29 @@ function TrainingControls({ mode, engine, defaults, optForm, setOptForm, ftForm,
       </div>
 
       <div className="flex flex-col gap-1">
-        <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>eval text (synthesized each iteration)</label>
-        <textarea
-          rows={2}
-          value={optForm.eval_text}
-          onChange={(e) => patchOpt("eval_text", e.target.value)}
-          className="rounded-lg border px-2 py-1.5 text-sm outline-none resize-y"
+        <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>eval text source</label>
+        <select
+          value={optForm.eval_mode || "match_target"}
+          onChange={(e) => patchOpt("eval_mode", e.target.value)}
+          className="rounded-lg border px-2 py-1.5 text-sm outline-none"
           style={{ backgroundColor: "var(--color-bg-input)", borderColor: "var(--color-border)", color: "var(--color-text-primary)" }}
-        />
+        >
+          <option value="match_target">Match target (auto-transcribe held-out slice) — recommended</option>
+          <option value="custom">Custom text</option>
+        </select>
+        {(optForm.eval_mode || "match_target") === "match_target" ? (
+          <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+            Synthesizes the same words your clip says, so pitch/MCD/ASR scores are comparable and the loss is far less noisy.
+          </p>
+        ) : (
+          <textarea
+            rows={2}
+            value={optForm.eval_text}
+            onChange={(e) => patchOpt("eval_text", e.target.value)}
+            className="rounded-lg border px-2 py-1.5 text-sm outline-none resize-y"
+            style={{ backgroundColor: "var(--color-bg-input)", borderColor: "var(--color-border)", color: "var(--color-text-primary)" }}
+          />
+        )}
       </div>
 
       <div className="space-y-2">
@@ -302,6 +317,7 @@ export default function VoiceLab() {
         seed: td.optimize.seed,
         asr_size: td.optimize.asr_size,
         holdout_frac: td.optimize.holdout_frac,
+        eval_mode: td.optimize.eval_mode || "match_target",
         eval_text: td.eval_text,
         weights: Object.fromEntries(td.loss_terms.map((t) => [t.key, t.weight])),
         enabled: Object.fromEntries(td.loss_terms.map((t) => [t.key, t.enabled])),
@@ -351,6 +367,8 @@ export default function VoiceLab() {
     try {
       const created = await createVoice(name.trim(), engine, file, {
         previewLanguage,
+        creationMethod: trainMode === "quick" ? "quick" : trainMode,
+        optimizer: trainMode === "optimize" ? optForm?.strategy : undefined,
         creationParams: creationForm,
         synthesisParams: synthesisForm,
       });
@@ -376,6 +394,7 @@ export default function VoiceLab() {
               seed: Number(optForm.seed),
               holdout_frac: Number(optForm.holdout_frac),
               asr_size: optForm.asr_size,
+              eval_mode: optForm.eval_mode || "match_target",
               eval_text: optForm.eval_text,
               weights: optForm.weights,
               enabled: optForm.enabled,
