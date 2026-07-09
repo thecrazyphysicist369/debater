@@ -4,6 +4,20 @@
 
 The Debater takes your exported WhatsApp group chats, intelligently segments them by date and topic, cleans up the text, and generates natural multi-speaker audio where each participant has their own cloned voice. Everything runs locally on your machine — your conversations never leave your computer.
 
+## Screenshots
+
+### Dashboard
+
+Upload a WhatsApp `.txt` export, browse chats by date, and follow runtime logs from the same screen.
+
+![Dashboard — upload and browse WhatsApp chat exports](docs/screenshots/dashboard.png)
+
+### Voice Lab
+
+Create voice profiles with XTTS v2, StyleTTS2, or Voice Box — upload a sample, tune advanced parameters, and preview the clone.
+
+![Voice Lab — new voice profile with engine and creation options](docs/screenshots/voice-lab.png)
+
 ---
 
 ## What It Does
@@ -503,6 +517,8 @@ the_debater/
 │   │   └── test_voicebox_create.py   # Dev repro: create profile + synthesize
 │   ├── requirements.txt
 │   └── requirements-voicebox.txt   # Optional Voice Box stack
+├── docs/
+│   └── screenshots/                # README UI images (dashboard, voice-lab)
 ├── frontend/
 │   ├── src/
 │   │   ├── App.jsx
