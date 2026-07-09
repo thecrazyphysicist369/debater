@@ -103,7 +103,15 @@ export async function createVoice(
   name,
   engine,
   file,
-  { previewLanguage = "en", creationMethod = "quick", optimizer, creationParams, synthesisParams } = {},
+  {
+    previewLanguage = "en",
+    creationMethod = "quick",
+    optimizer,
+    creationParams,
+    synthesisParams,
+    referenceText,
+    referenceTextMode = "manual",
+  } = {},
 ) {
   const form = new FormData();
   form.append("name", name);
@@ -112,14 +120,28 @@ export async function createVoice(
   form.append("preview_language", (previewLanguage || "en").trim().toLowerCase());
   form.append("creation_method", creationMethod || "quick");
   if (optimizer) form.append("optimizer", optimizer);
-  const engineKey = engine === "styletts2" ? "styletts2" : "xtts";
+  const engineKey =
+    engine === "styletts2" ? "styletts2" : engine === "voicebox" ? "voicebox" : "xtts";
   if (creationParams && Object.keys(creationParams).length > 0) {
     form.append("creation_params_json", JSON.stringify({ [engineKey]: creationParams }));
   }
   if (synthesisParams && Object.keys(synthesisParams).length > 0) {
     form.append("synthesis_params_json", JSON.stringify({ [engineKey]: synthesisParams }));
   }
+  if (engine === "voicebox") {
+    if (referenceText) form.append("reference_text", referenceText);
+    form.append("reference_text_mode", referenceTextMode || "manual");
+  }
   const { data } = await api.post("/voices/", form);
+  return data;
+}
+
+export async function transcribeVoiceSample(file, { language, whisperModel = "turbo" } = {}) {
+  const form = new FormData();
+  form.append("file", file);
+  if (language) form.append("language", language);
+  form.append("whisper_model", whisperModel);
+  const { data } = await api.post("/voices/transcribe-sample", form, { timeout: 600000 });
   return data;
 }
 

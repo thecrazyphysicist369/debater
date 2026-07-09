@@ -6,6 +6,7 @@ DATA_DIR = BASE_DIR / "data"
 VOICES_DIR = DATA_DIR / "voices"
 OUTPUTS_DIR = DATA_DIR / "outputs"
 MODELS_DIR = DATA_DIR / "models"
+VOICEBOX_DATA_DIR = DATA_DIR / "voicebox"
 DB_PATH = DATA_DIR / "debater.db"
 
 # Built React app (npm run build). When present, FastAPI serves the UI itself,
@@ -15,6 +16,7 @@ FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
 VOICES_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
+VOICEBOX_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 DATABASE_URL = f"sqlite+aiosqlite:///{DB_PATH}"
 # Where the backend reaches Ollama (not the browser). Override if Ollama runs elsewhere (Docker, WSL, etc.).

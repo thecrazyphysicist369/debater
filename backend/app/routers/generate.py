@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from ..database import get_db
 from ..models import Message, VoiceProfile, GeneratedAudio
-from ..config import OUTPUTS_DIR
+from ..config import OUTPUTS_DIR, VOICES_DIR
 from ..schemas import GenerateRequest, GenerateResponse
 from ..services import ollama
 from ..services.audio import parse_script_to_segments, stitch_audio_files, build_intro_narration
@@ -20,11 +20,17 @@ from ..services.voice_metadata import inference_kwargs_for_engine, load_metadata
 router = APIRouter()
 
 
-def _synth_kwargs_for_sample(sample: str | None, engine: str) -> dict:
-    if sample and Path(sample).is_file():
-        meta = load_metadata(Path(sample).parent)
+def _synth_kwargs_for_profile(voice_dir: Path | None, engine: str) -> dict:
+    if voice_dir and voice_dir.is_dir():
+        meta = load_metadata(voice_dir)
         return inference_kwargs_for_engine(meta, engine)
     return merge_defaults(engine, "synthesis", None)
+
+
+def _voice_dir_for_sample(sample: str | None) -> Path | None:
+    if sample and Path(sample).is_file():
+        return Path(sample).parent
+    return None
 
 
 def _norm_name(s: str) -> str:
@@ -103,11 +109,15 @@ async def generate_audio(req: GenerateRequest, db: AsyncSession = Depends(get_db
 
     voice_map = {}
     tts_engine_map = {}
+    voice_meta_map: dict[str, dict] = {}
     for speaker in speakers:
         vp = _pick_voice_profile(speaker, req.speaker_voice_map, profiles_by_id, voice_profiles)
         if vp:
             voice_map[speaker] = vp.sample_path
             tts_engine_map[speaker] = vp.engine
+            vd = VOICES_DIR / vp.name
+            if vd.is_dir():
+                voice_meta_map[speaker] = load_metadata(vd)
 
     intro_text = build_intro_narration(speakers, req.topics)
     intro_segment = {"speaker": "_narrator", "text": intro_text}
@@ -125,6 +135,12 @@ async def generate_audio(req: GenerateRequest, db: AsyncSession = Depends(get_db
                 break
         voice_map["_narrator"] = first_voice
         tts_engine_map["_narrator"] = narrator_engine
+        for vp in all_profiles:
+            if vp.sample_path == first_voice:
+                vd = VOICES_DIR / vp.name
+                if vd.is_dir():
+                    voice_meta_map["_narrator"] = load_metadata(vd)
+                break
 
     all_segments = [intro_segment] + segments
 
@@ -140,17 +156,28 @@ async def generate_audio(req: GenerateRequest, db: AsyncSession = Depends(get_db
 
         sample = voice_map.get(speaker)
         engine = tts_engine_map.get(speaker, req.tts_engine)
-        skw = _synth_kwargs_for_sample(sample, engine)
+        vdir = _voice_dir_for_sample(sample)
+        skw = _synth_kwargs_for_profile(vdir, engine)
+        seg_meta = voice_meta_map.get(speaker, load_metadata(vdir) if vdir else {})
 
         try:
-            if engine == "styletts2":
+            if engine == "voicebox":
+                from ..services.tts_voicebox import synthesize_async
+
+                vb_id = seg_meta.get("voicebox_profile_id")
+                if not vb_id:
+                    log_event(
+                        "generate.segment.skipped",
+                        f"Segment {i}: VoiceBox profile id missing for {speaker}",
+                        level="warning",
+                    )
+                    continue
+                await synthesize_async(text, vb_id, out_path, meta=seg_meta, **skw)
+            elif engine == "styletts2":
                 from ..services.tts_styletts import synthesize as synth_style
                 from ..services.tts_xtts import synthesize as synth_xtts
-            else:
-                from ..services.tts_xtts import synthesize
 
-            if sample:
-                if engine == "styletts2":
+                if sample:
                     try:
                         synth_style(text, sample, out_path, **skw)
                     except Exception as style_err:
@@ -161,10 +188,7 @@ async def generate_audio(req: GenerateRequest, db: AsyncSession = Depends(get_db
                         )
                         synth_xtts(text, sample, out_path, **skw)
                 else:
-                    synthesize(text, sample, out_path, **skw)
-            else:
-                sk_default = _synth_kwargs_for_sample(None, engine)
-                if engine == "styletts2":
+                    sk_default = _synth_kwargs_for_profile(None, engine)
                     try:
                         synth_style(text, "", out_path, **sk_default)
                     except Exception as style_err:
@@ -174,7 +198,13 @@ async def generate_audio(req: GenerateRequest, db: AsyncSession = Depends(get_db
                             level="warning",
                         )
                         synth_xtts(text, "", out_path, **sk_default)
+            else:
+                from ..services.tts_xtts import synthesize
+
+                if sample:
+                    synthesize(text, sample, out_path, **skw)
                 else:
+                    sk_default = _synth_kwargs_for_profile(None, engine)
                     synthesize(text, "", out_path, **sk_default)
             audio_paths.append(out_path)
         except Exception as e:

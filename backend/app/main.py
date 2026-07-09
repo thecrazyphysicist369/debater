@@ -11,11 +11,13 @@ prepare_windows_ffmpeg_dlls()
 from .database import init_db
 from .config import OUTPUTS_DIR, VOICES_DIR, FRONTEND_DIST
 from .routers import chats, topics, voices, generate, models, training
+from .services.voicebox_runtime import ensure_initialized as init_voicebox
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    init_voicebox()
     yield
 
 

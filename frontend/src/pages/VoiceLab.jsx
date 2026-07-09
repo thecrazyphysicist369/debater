@@ -5,6 +5,12 @@ import AudioPlayer from "../components/AudioPlayer";
 import ModelSelector from "../components/ModelSelector";
 import TrainingPanel from "../components/TrainingPanel";
 import {
+  VoiceBoxCreationFields,
+  VoiceBoxSynthesisFields,
+  ReferenceTextField,
+  engineLabel,
+} from "../components/VoiceBoxFields";
+import {
   listVoices,
   createVoice,
   deleteVoice,
@@ -292,6 +298,9 @@ export default function VoiceLab() {
   const [optForm, setOptForm] = useState(null);
   const [ftForm, setFtForm] = useState(null);
   const [activeJobId, setActiveJobId] = useState(null);
+  const [referenceTextMode, setReferenceTextMode] = useState("manual");
+
+  const vbOptions = defaults?.voicebox || {};
 
   useEffect(() => {
     loadVoices();
@@ -328,17 +337,18 @@ export default function VoiceLab() {
 
   useEffect(() => {
     if (trainMode === "finetune" && engine !== "xtts") setTrainMode("quick");
+    if (engine === "voicebox" && trainMode !== "quick") setTrainMode("quick");
   }, [engine, trainMode]);
 
   useEffect(() => {
-    if (!defaults || !showForm) return;
-    const key = engine === "styletts2" ? "styletts2" : "xtts";
+    if (!defaults) return;
+    const key = engine === "styletts2" ? "styletts2" : engine === "voicebox" ? "voicebox" : "xtts";
     setCreationForm(deepClone(defaults[key]?.creation || {}));
     setSynthesisForm(deepClone(defaults[key]?.synthesis || {}));
-  }, [defaults, showForm, engine]);
+  }, [defaults, engine]);
 
   const creationDocs = useMemo(() => {
-    const key = engine === "styletts2" ? "styletts2" : "xtts";
+    const key = engine === "styletts2" ? "styletts2" : engine === "voicebox" ? "voicebox" : "xtts";
     return defaults?.[key]?.docs;
   }, [defaults, engine]);
 
@@ -371,6 +381,8 @@ export default function VoiceLab() {
         optimizer: trainMode === "optimize" ? optForm?.strategy : undefined,
         creationParams: creationForm,
         synthesisParams: synthesisForm,
+        referenceText: creationForm.reference_text,
+        referenceTextMode,
       });
 
       if (trainMode !== "quick" && created?.id) {
@@ -445,7 +457,7 @@ export default function VoiceLab() {
     setError("");
     try {
       const detail = await getVoice(voice.id);
-      const eng = detail.engine === "styletts2" ? "styletts2" : "xtts";
+      const eng = detail.engine === "styletts2" ? "styletts2" : detail.engine === "voicebox" ? "voicebox" : "xtts";
       const cr = deepClone(detail.creation_params?.[eng] || defaults?.[eng]?.creation || {});
       const sy = deepClone(detail.synthesis_params?.[eng] || defaults?.[eng]?.synthesis || {});
       setEditState({
@@ -467,7 +479,7 @@ export default function VoiceLab() {
     setIsSavingEdit(true);
     setError("");
     try {
-      const eng = editState.engine === "styletts2" ? "styletts2" : "xtts";
+      const eng = editState.engine === "styletts2" ? "styletts2" : editState.engine === "voicebox" ? "voicebox" : "xtts";
       const tags = editState._tagsStr
         .split(",")
         .map((t) => t.trim())
@@ -575,6 +587,7 @@ export default function VoiceLab() {
               options={[
                 { value: "xtts", label: "XTTS v2 (Coqui)" },
                 { value: "styletts2", label: "StyleTTS2" },
+                { value: "voicebox", label: "Voice Box" },
               ]}
             />
           </div>
@@ -623,6 +636,16 @@ export default function VoiceLab() {
             </div>
           </div>
 
+          {engine === "voicebox" && (
+            <ReferenceTextField
+              form={creationForm}
+              onChange={patchCreation}
+              file={file}
+              referenceMode={referenceTextMode}
+              setReferenceMode={setReferenceTextMode}
+            />
+          )}
+
           <div className="space-y-2">
             <label className="text-xs font-medium" style={{ color: "var(--color-text-muted)" }}>
               On "Create Profile"
@@ -634,19 +657,23 @@ export default function VoiceLab() {
                 hint="One-shot clone (current behaviour)"
                 onClick={() => setTrainMode("quick")}
               />
-              <ModePill
-                active={trainMode === "optimize"}
-                label="Optimize"
-                hint="Tune knobs vs your real voice"
-                onClick={() => setTrainMode("optimize")}
-              />
-              <ModePill
-                active={trainMode === "finetune"}
-                label="Fine-tune"
-                hint={engine === "xtts" ? "Train XTTS (GPU, slow)" : "XTTS only"}
-                onClick={() => setTrainMode("finetune")}
-                disabled={engine !== "xtts"}
-              />
+              {engine !== "voicebox" && (
+                <>
+                  <ModePill
+                    active={trainMode === "optimize"}
+                    label="Optimize"
+                    hint="Tune knobs vs your real voice"
+                    onClick={() => setTrainMode("optimize")}
+                  />
+                  <ModePill
+                    active={trainMode === "finetune"}
+                    label="Fine-tune"
+                    hint={engine === "xtts" ? "Train XTTS (GPU, slow)" : "XTTS only"}
+                    onClick={() => setTrainMode("finetune")}
+                    disabled={engine !== "xtts"}
+                  />
+                </>
+              )}
             </div>
           </div>
 
@@ -682,7 +709,9 @@ export default function VoiceLab() {
               <p className="text-sm font-medium" style={{ color: "var(--color-text-secondary)" }}>
                 Creation / reference
               </p>
-              {engine === "xtts" ? (
+              {engine === "voicebox" ? (
+                <VoiceBoxCreationFields form={creationForm} onChange={patchCreation} vbOptions={vbOptions} />
+              ) : engine === "xtts" ? (
                 <XttsCreationFields form={creationForm} onChange={patchCreation} />
               ) : (
                 <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>
@@ -697,7 +726,9 @@ export default function VoiceLab() {
               <p className="text-sm font-medium pt-2" style={{ color: "var(--color-text-secondary)" }}>
                 Synthesis defaults (saved with profile)
               </p>
-              {engine === "xtts" ? (
+              {engine === "voicebox" ? (
+                <VoiceBoxSynthesisFields form={synthesisForm} onChange={patchSynth} vbOptions={vbOptions} />
+              ) : engine === "xtts" ? (
                 <XttsSynthesisFields form={synthesisForm} onChange={patchSynth} />
               ) : (
                 <StylettsSynthesisFields form={synthesisForm} onChange={patchSynth} />
@@ -830,13 +861,15 @@ export default function VoiceLab() {
                   />
                 </div>
                 <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  Engine: {editState.engine === "xtts" ? "XTTS v2" : "StyleTTS2"}. Changing synthesis or reference
+                  Engine: {engineLabel(editState.engine)}. Changing synthesis or reference
                   settings regenerates <code className="text-[11px]">preview.wav</code> and replaces the previous file.
                 </p>
                 <p className="text-sm font-medium" style={{ color: "var(--color-text-secondary)" }}>
                   Creation / reference
                 </p>
-                {editState.engine === "xtts" ? (
+                {editState.engine === "voicebox" ? (
+                  <VoiceBoxCreationFields form={editState._creation} onChange={patchEditCreation} vbOptions={vbOptions} />
+                ) : editState.engine === "xtts" ? (
                   <XttsCreationFields form={editState._creation} onChange={patchEditCreation} />
                 ) : (
                   <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>

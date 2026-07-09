@@ -1,0 +1,50 @@
+# VoiceBox stack for The Debater — CLONE ENGINES ONLY.
+#
+# Includes: Qwen3-TTS, LuxTTS, Chatterbox, Chatterbox Turbo, TADA (+ Whisper STT, effects).
+# Excludes: Kokoro, misaki, pyopenjtalk, qwen_custom_voice presets — those need native
+#   C++ builds on Windows (CMake + MSVC) and are not used by Voice Lab in this app.
+#
+# Prereqs (run first):
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+#   pip install -r requirements.txt
+#
+# Then:
+#   pip install -r requirements-voicebox.txt
+#   pip install --no-deps chatterbox-tts hume-tada
+
+# --- Qwen3-TTS ---
+transformers>=4.36.0,<=4.57.6
+accelerate>=0.26.0
+huggingface_hub>=0.20.0
+qwen-tts>=0.0.5
+
+# --- LuxTTS ---
+--find-links https://k2-fsa.github.io/icefall/piper_phonemize.html
+linacodec @ git+https://github.com/ysharma3501/LinaCodec.git
+Zipvoice @ git+https://github.com/ysharma3501/LuxTTS.git
+
+# --- Chatterbox / Chatterbox Turbo (package installed --no-deps in install script) ---
+conformer>=0.3.2
+diffusers>=0.29.0
+omegaconf
+pykakasi
+resemble-perth>=1.0.1
+s3tokenizer
+spacy-pkuseg
+pyloudnorm
+
+# --- HumeAI TADA (package installed --no-deps in install script) ---
+# Uses utils/dac_shim.py in voicebox — no descript-audio-codec
+
+# --- Audio + post-processing effects ---
+librosa>=0.10.0
+soundfile>=0.12.0
+numpy>=1.26.0,<2.0
+numba>=0.60.0,<0.61.0
+pedalboard>=0.9.0
+
+# --- VoiceBox SQLite migrations (embedded backend) ---
+alembic>=1.13.0
+
+# --- Misc ---
+Pillow>=10.0.0

@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from ..services import ollama
-from ..services import tts_xtts, tts_styletts
+from ..services import tts_xtts, tts_styletts, tts_voicebox
 from ..schemas import ModelListResponse, OllamaModel
 from ..services.runtime_log import log_event, get_events, clear_events
 
@@ -19,6 +19,8 @@ async def list_models():
         tts_engines.append("xtts")
     if tts_styletts.is_available():
         tts_engines.append("styletts2")
+    if tts_voicebox.is_available():
+        tts_engines.append("voicebox")
     if not tts_engines:
         tts_engines = ["xtts", "styletts2"]
 
@@ -40,6 +42,7 @@ async def tts_status():
     return {
         "xtts": tts_xtts.get_status(),
         "styletts2": tts_styletts.get_status(),
+        "voicebox": tts_voicebox.get_status(),
     }
 
 
@@ -69,8 +72,27 @@ async def load_tts_model(engine: str):
         except Exception as e:
             log_event("model.load.failed", f"StyleTTS2 load failed: {e}", level="error")
             raise
+    elif engine == "voicebox":
+        if not tts_voicebox.is_available():
+            raise HTTPException(
+                status_code=400,
+                detail="VoiceBox backend not available. Install VoiceBox dependencies (see README).",
+            )
+        sub_engine = "qwen"
+        model_size = "1.7B"
+        log_event("model.load.start", f"Loading VoiceBox sub-engine '{sub_engine}'")
+        try:
+            await tts_voicebox.preload(sub_engine, model_size)
+            log_event("model.load.done", f"VoiceBox '{sub_engine}' loaded")
+            return tts_voicebox.get_status()
+        except Exception as e:
+            log_event("model.load.failed", f"VoiceBox load failed: {e}", level="error")
+            raise HTTPException(status_code=500, detail=str(e)) from e
     else:
-        raise HTTPException(status_code=400, detail=f"Unknown engine: {engine}. Use 'xtts' or 'styletts2'")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown engine: {engine}. Use 'xtts', 'styletts2', or 'voicebox'",
+        )
 
 
 @router.get("/runtime-logs")

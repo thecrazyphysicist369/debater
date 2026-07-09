@@ -61,16 +61,42 @@ DEFAULT_STYLETTS_SYNTHESIS = {
     "long_t": 0.7,
 }
 
+# --- VoiceBox (embedded) — mirrors backend/models.py GenerationRequest + profile fields ---
+DEFAULT_VOICEBOX_CREATION = {
+    "default_engine": "qwen",
+    "language": "en",
+    "description": "",
+    "personality": "",
+    "reference_text": "",
+    "whisper_model": "turbo",
+}
+
+DEFAULT_VOICEBOX_SYNTHESIS = {
+    "engine": "qwen",
+    "model_size": "1.7B",
+    "seed": None,
+    "instruct": "",
+    "max_chunk_chars": 800,
+    "crossfade_ms": 50,
+    "normalize": True,
+    "personality": False,
+    "effects_chain": [],
+}
+
 
 def default_creation(engine: str) -> dict[str, Any]:
     if engine == "styletts2":
         return copy.deepcopy(DEFAULT_STYLETTS_CREATION)
+    if engine == "voicebox":
+        return copy.deepcopy(DEFAULT_VOICEBOX_CREATION)
     return copy.deepcopy(DEFAULT_XTTS_CREATION)
 
 
 def default_synthesis(engine: str) -> dict[str, Any]:
     if engine == "styletts2":
         return copy.deepcopy(DEFAULT_STYLETTS_SYNTHESIS)
+    if engine == "voicebox":
+        return copy.deepcopy(DEFAULT_VOICEBOX_SYNTHESIS)
     return copy.deepcopy(DEFAULT_XTTS_SYNTHESIS)
 
 
@@ -125,6 +151,8 @@ def inference_kwargs_for_engine(meta: dict[str, Any], engine: str) -> dict[str, 
                 out[k] = cp[k]
         out.update(sp)
         return out
+    if engine == "voicebox":
+        return dict(sp)
     return dict(sp)
 
 
@@ -264,6 +292,15 @@ def provenance_payload(meta: dict[str, Any], voice_dir: Path | None = None) -> d
 
 
 def public_defaults_payload() -> dict[str, Any]:
+    voicebox_opts: dict[str, Any] = {}
+    try:
+        from .tts_voicebox import is_available, public_engine_options
+
+        if is_available():
+            voicebox_opts = public_engine_options()
+    except Exception:
+        voicebox_opts = {}
+
     return {
         "xtts": {
             "creation": DEFAULT_XTTS_CREATION,
@@ -282,6 +319,17 @@ def public_defaults_payload() -> dict[str, Any]:
                 "synthesis": "alpha/beta blend style vs reference; diffusion_steps quality vs speed; "
                 "embedding_scale emotion vs neutrality; long_t for long-form consistency.",
             },
+        },
+        "voicebox": {
+            "creation": DEFAULT_VOICEBOX_CREATION,
+            "synthesis": DEFAULT_VOICEBOX_SYNTHESIS,
+            "docs": {
+                "creation": "VoiceBox cloned profile: default_engine selects the internal TTS model; "
+                "reference_text is the transcript of your sample (required for cloning).",
+                "synthesis": "Generation mirrors VoiceBox POST /generate: engine, model_size, chunking, "
+                "normalize, instruct (Qwen CustomVoice only), and optional effects_chain.",
+            },
+            **voicebox_opts,
         },
         "training": training_defaults_payload(),
     }

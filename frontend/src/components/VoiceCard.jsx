@@ -1,5 +1,6 @@
 import { Mic, Trash2, Play, Cpu, Settings2 } from "lucide-react";
 import { useState } from "react";
+import { engineLabel } from "./VoiceBoxFields";
 
 export default function VoiceCard({ voice, onDelete, onPlay, onEdit }) {
   const [isDeleting, setIsDeleting] = useState(false);
@@ -44,7 +45,7 @@ export default function VoiceCard({ voice, onDelete, onPlay, onEdit }) {
             </p>
             <div className="flex items-center gap-1.5 mt-0.5 flex-wrap text-[11px]" style={{ color: "var(--color-text-muted)" }}>
               <Cpu size={11} className="shrink-0" />
-              <span>{voice.engine === "xtts" ? "XTTS v2" : "StyleTTS2"}</span>
+              <span>{engineLabel(voice.engine)}</span>
               <span className="opacity-40">·</span>
               <span>{methodLabel}</span>
               {optimizerLabel && (

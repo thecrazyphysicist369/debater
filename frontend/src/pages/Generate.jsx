@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { Play, Clock, Sparkles, History, AlertCircle, Loader, CheckCircle2, XCircle, Download } from "lucide-react";
+import { engineLabel } from "../components/VoiceBoxFields";
 import ModelSelector from "../components/ModelSelector";
 import AudioPlayer from "../components/AudioPlayer";
 import {
@@ -30,11 +31,11 @@ export default function Generate() {
   const [generatedAudio, setGeneratedAudio] = useState(null);
   const [history, setHistory] = useState([]);
   const [error, setError] = useState("");
-  const [ttsStatus, setTtsStatus] = useState({ xtts: null, styletts2: null });
+  const [ttsStatus, setTtsStatus] = useState({ xtts: null, styletts2: null, voicebox: null });
   const [loadingEngine, setLoadingEngine] = useState(null);
   const [voiceProfiles, setVoiceProfiles] = useState([]);
   const [chatSpeakers, setChatSpeakers] = useState([]);
-  const [speakerVoiceMap, setSpeakerVoiceMap] = useState({});
+  const [availableTtsEngines, setAvailableTtsEngines] = useState(["xtts", "styletts2"]);
 
   useEffect(() => {
     loadInitial();
@@ -75,6 +76,9 @@ export default function Generate() {
       if (modelData.ollama_models.length > 0) {
         setModels(modelData.ollama_models);
         setSelectedLLM(modelData.ollama_models[0].name);
+      }
+      if (modelData.tts_engines?.length) {
+        setAvailableTtsEngines(modelData.tts_engines);
       }
     } catch { /* ignore */ }
     try {
@@ -326,10 +330,10 @@ export default function Generate() {
             label="TTS Engine"
             value={ttsEngine}
             onChange={setTtsEngine}
-            options={[
-              { value: "xtts", label: "XTTS v2 (Coqui)" },
-              { value: "styletts2", label: "StyleTTS2" },
-            ]}
+            options={availableTtsEngines.map((e) => ({
+              value: e,
+              label: engineLabel(e),
+            }))}
           />
         </div>
 
@@ -369,7 +373,7 @@ export default function Generate() {
                       <option value="">Auto (match name to profile)</option>
                       {voiceProfiles.map((v) => (
                         <option key={v.id} value={v.id}>
-                          {v.name} ({v.engine})
+                          {v.name} ({engineLabel(v.engine)})
                         </option>
                       ))}
                     </select>
@@ -381,10 +385,11 @@ export default function Generate() {
         )}
 
         {/* TTS Model Status */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className={`grid gap-3 ${availableTtsEngines.includes("voicebox") ? "grid-cols-1 md:grid-cols-3" : "grid-cols-2"}`}>
           {[
             { key: "xtts", label: "XTTS v2" },
             { key: "styletts2", label: "StyleTTS2" },
+            ...(availableTtsEngines.includes("voicebox") ? [{ key: "voicebox", label: "Voice Box" }] : []),
           ].map(({ key, label }) => {
             const st = ttsStatus[key];
             const loaded = st?.loaded;
@@ -404,7 +409,15 @@ export default function Generate() {
                   <div>
                     <p className="text-xs font-semibold" style={{ color: "var(--color-text-primary)" }}>{label}</p>
                     <p className="text-xs" style={{ color: loaded ? "var(--color-success)" : hasError ? "var(--color-danger)" : "var(--color-text-muted)" }}>
-                      {loaded ? `Ready (${st.device})` : hasError ? "Error — click to retry" : "Not loaded"}
+                      {loaded
+                        ? key === "voicebox"
+                          ? `Ready (${st.loaded_sub_engine || "qwen"})`
+                          : `Ready (${st.device})`
+                        : hasError
+                        ? "Error — click to retry"
+                        : key === "voicebox" && st?.available === false
+                        ? "Install VoiceBox deps"
+                        : "Not loaded"}
                     </p>
                   </div>
                 </div>

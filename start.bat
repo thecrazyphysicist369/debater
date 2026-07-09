@@ -68,20 +68,33 @@ if not exist "frontend\node_modules" (
 )
 
 rem  Build the React app so FastAPI can serve it (no separate Vite window).
+set "NEED_FRONTEND_BUILD=0"
 if "%FORCE_BUILD%"=="1" (
-    echo  Rebuilding frontend ^(--build^)...
+    set "NEED_FRONTEND_BUILD=1"
+) else if not exist "frontend\dist\index.html" (
+    set "NEED_FRONTEND_BUILD=1"
+) else (
+    rem Rebuild when any frontend source file is newer than the last dist build.
+    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+      "$dist = Join-Path '%BASE_DIR%' 'frontend\dist\index.html';" ^
+      "$srcNewest = (Get-ChildItem (Join-Path '%BASE_DIR%' 'frontend\src') -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime;" ^
+      "if ($srcNewest -gt (Get-Item $dist).LastWriteTime) { exit 1 } else { exit 0 }" >nul 2>nul
+    if errorlevel 1 set "NEED_FRONTEND_BUILD=1"
+)
+
+if "%NEED_FRONTEND_BUILD%"=="1" (
+    echo  Building frontend...
     cd /d "%BASE_DIR%frontend"
     call npm run build
+    if errorlevel 1 (
+        echo  ERROR: Frontend build failed.
+        cd /d "%BASE_DIR%"
+        pause
+        exit /b 1
+    )
     cd /d "%BASE_DIR%"
 ) else (
-    if not exist "frontend\dist\index.html" (
-        echo  Building frontend ^(first run^)...
-        cd /d "%BASE_DIR%frontend"
-        call npm run build
-        cd /d "%BASE_DIR%"
-    ) else (
-        echo  Using existing frontend build ^(run start.bat --build to refresh UI^).
-    )
+    echo  Using up-to-date frontend build ^(run start.bat --build to force refresh^).
 )
 
 echo.
