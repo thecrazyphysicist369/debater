@@ -56,14 +56,25 @@ async def upload_chat(file: UploadFile = File(...), db: AsyncSession = Depends(g
 
 @router.get("/")
 async def list_chats(db: AsyncSession = Depends(get_db)):
+    from ..models import ChatSummary
+    from sqlalchemy import func
+
     result = await db.execute(select(Chat).order_by(Chat.uploaded_at.desc()))
     chats = result.scalars().all()
+
+    summary_counts = await db.execute(
+        select(ChatSummary.chat_id, func.count(ChatSummary.id)).group_by(ChatSummary.chat_id)
+    )
+    count_map = {chat_id: n for chat_id, n in summary_counts.all()}
+
     return [
         {
             "id": c.id,
             "filename": c.filename,
             "uploaded_at": c.uploaded_at.isoformat(),
             "total_messages": c.total_messages,
+            "has_summary": count_map.get(c.id, 0) > 0,
+            "summary_count": count_map.get(c.id, 0),
         }
         for c in chats
     ]

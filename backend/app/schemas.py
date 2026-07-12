@@ -20,6 +20,7 @@ class TopicDetectRequest(BaseModel):
     chat_id: int
     dates: list[str]
     model: str = "llama3.1"
+    force: bool = False  # if False, return cached summary when available
 
 
 class Topic(BaseModel):
@@ -31,6 +32,20 @@ class Topic(BaseModel):
 
 class TopicDetectResponse(BaseModel):
     topics: list[Topic]
+    summary: str = ""
+    title: str = ""
+    cached: bool = False
+    summary_id: int | None = None
+
+
+class ChatSummaryResponse(BaseModel):
+    id: int
+    chat_id: int
+    dates: list[str]
+    title: str
+    summary: str
+    topics: list[Topic]
+    created_at: datetime
 
 
 class GenerateRequest(BaseModel):

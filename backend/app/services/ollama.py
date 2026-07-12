@@ -51,24 +51,85 @@ async def generate(model: str, prompt: str, system: str = "") -> str:
 async def detect_topics(model: str, chat_text: str) -> list[dict]:
     system_prompt = (
         "You are a chat analyst. Given a WhatsApp group conversation, identify the distinct "
-        "topics/debates discussed. For each topic, provide a short title, a 1-2 sentence summary, "
-        "the speakers involved, and roughly how many messages relate to it.\n\n"
+        "topics or debates that were discussed.\n\n"
+        "For EACH topic, write a cohesive plain-text paragraph (not bullet points, not markdown) "
+        "that covers:\n"
+        "1) the general subject of discussion,\n"
+        "2) how the conversation evolved and which directions it took, and\n"
+        "3) which participants argued which sides or positions.\n"
+        "The paragraph should be readable on its own as a chat insight summary "
+        "(about 4–8 sentences). Do NOT use markdown (no # headings, no * or ** emphasis, "
+        "no bullet lists) — plain prose only inside the summary string.\n\n"
+        "Also provide a short title, the speakers involved, and a rough message count.\n\n"
         "Return ONLY valid JSON as an array of objects with keys: "
-        '"title", "summary", "speakers" (array of names), "message_count" (integer estimate).\n'
+        '"title" (string), "summary" (paragraph string), "speakers" (array of names), '
+        '"message_count" (integer estimate).\n'
         "Do not include any text outside the JSON array."
     )
 
-    raw = await generate(model, f"Analyze this chat and find debate topics:\n\n{chat_text}", system_prompt)
+    raw = await generate(
+        model,
+        f"Analyze this chat and write paragraphed topic summaries:\n\n{chat_text}",
+        system_prompt,
+    )
+    text = (raw or "").strip()
+    if not text:
+        raise RuntimeError(
+            "The LLM returned an empty response. Check that Ollama is running and the selected model is pulled."
+        )
 
-    start = raw.find("[")
-    end = raw.rfind("]") + 1
+    topics = _parse_topics_payload(text)
+    if topics:
+        return topics
+
+    # Model returned prose instead of JSON — keep it as a single summary rather than failing.
+    return [{
+        "title": "General Discussion",
+        "summary": text[:4000],
+        "speakers": [],
+        "message_count": 0,
+    }]
+
+
+def _parse_topics_payload(text: str) -> list[dict] | None:
+    """Extract a JSON topic array from model output. Returns None if unusable."""
+    start = text.find("[")
+    end = text.rfind("]") + 1
     if start == -1 or end == 0:
-        return [{"title": "General Discussion", "summary": raw[:200], "speakers": [], "message_count": 0}]
+        return None
 
-    try:
-        return json.loads(raw[start:end])
-    except json.JSONDecodeError:
-        return [{"title": "General Discussion", "summary": raw[:200], "speakers": [], "message_count": 0}]
+    chunk = text[start:end]
+    candidates = [chunk]
+    # Common LLM slip: trailing commas before ] or }
+    candidates.append(chunk.replace(",]", "]").replace(",}", "}"))
+
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(data, list) or not data:
+            continue
+        cleaned = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            summary = str(item.get("summary") or "").strip()
+            title = str(item.get("title") or "Untitled").strip() or "Untitled"
+            if not summary:
+                continue
+            speakers = item.get("speakers") or []
+            if not isinstance(speakers, list):
+                speakers = []
+            cleaned.append({
+                "title": title,
+                "summary": summary,
+                "speakers": [str(s) for s in speakers],
+                "message_count": int(item.get("message_count") or 0),
+            })
+        if cleaned:
+            return cleaned
+    return None
 
 
 async def clean_script(model: str, chat_text: str) -> str:

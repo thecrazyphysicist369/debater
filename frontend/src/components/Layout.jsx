@@ -3,7 +3,7 @@ import { LayoutDashboard, Mic, Play, Zap } from "lucide-react";
 import RuntimeLogPanel from "./RuntimeLogPanel";
 
 const navItems = [
-  { to: "/", icon: LayoutDashboard, label: "Dashboard" },
+  { to: "/", icon: LayoutDashboard, label: "Chat Insights" },
   { to: "/voices", icon: Mic, label: "Voice Lab" },
   { to: "/generate", icon: Play, label: "Generate" },
 ];

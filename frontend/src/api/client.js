@@ -75,12 +75,18 @@ export async function deleteChat(chatId) {
   return data;
 }
 
-export async function detectTopics(chatId, dates, model) {
+export async function detectTopics(chatId, dates, model, { force = false } = {}) {
   const { data } = await api.post("/topics/detect", {
     chat_id: chatId,
     dates,
     model,
+    force,
   });
+  return data;
+}
+
+export async function getChatSummaries(chatId) {
+  const { data } = await api.get(`/topics/summaries/${chatId}`);
   return data;
 }
 

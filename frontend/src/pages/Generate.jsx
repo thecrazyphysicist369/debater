@@ -1,4 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
+import Markdown from "react-markdown";
 import { Play, Clock, Sparkles, History, AlertCircle, Loader, CheckCircle2, XCircle, Download } from "lucide-react";
 import { engineLabel } from "../components/VoiceBoxFields";
 import ModelSelector from "../components/ModelSelector";
@@ -14,9 +16,12 @@ import {
   loadTtsModel,
   listVoices,
   getChatSpeakers,
+  getChatSummaries,
 } from "../api/client";
 
 export default function Generate() {
+  const [searchParams] = useSearchParams();
+  const preselectApplied = useRef(false);
   const [chats, setChats] = useState([]);
   const [activeChat, setActiveChat] = useState(null);
   const [dates, setDates] = useState([]);
@@ -36,10 +41,21 @@ export default function Generate() {
   const [voiceProfiles, setVoiceProfiles] = useState([]);
   const [chatSpeakers, setChatSpeakers] = useState([]);
   const [availableTtsEngines, setAvailableTtsEngines] = useState(["xtts", "styletts2"]);
+  const [speakerVoiceMap, setSpeakerVoiceMap] = useState({});
 
   useEffect(() => {
     loadInitial();
   }, []);
+
+  useEffect(() => {
+    if (preselectApplied.current || chats.length === 0) return;
+    const raw = searchParams.get("chatId");
+    if (!raw) return;
+    const chatId = Number(raw);
+    if (!Number.isFinite(chatId) || !chats.some((c) => c.id === chatId)) return;
+    preselectApplied.current = true;
+    handleChatSelect(chatId, { preferDate: searchParams.get("date") || undefined });
+  }, [chats, searchParams]);
 
   useEffect(() => {
     listVoices()
@@ -99,7 +115,7 @@ export default function Generate() {
     setLoadingEngine(null);
   }
 
-  async function handleChatSelect(chatId) {
+  async function handleChatSelect(chatId, { preferDate } = {}) {
     setActiveChat(chatId);
     setSelectedDates([]);
     setTopics([]);
@@ -107,8 +123,33 @@ export default function Generate() {
     setGeneratedAudio(null);
     setSpeakerVoiceMap({});
     try {
-      const d = await getChatDates(chatId);
+      const [d, summaries] = await Promise.all([
+        getChatDates(chatId),
+        getChatSummaries(chatId).catch(() => []),
+      ]);
       setDates(d);
+
+      if (preferDate && d.some((row) => row.date === preferDate)) {
+        setSelectedDates([preferDate]);
+        const match = summaries.find((s) => (s.dates || []).includes(preferDate));
+        if (match?.topics?.length) {
+          setTopics(match.topics);
+        } else if (summaries[0]?.topics?.length) {
+          setTopics(summaries[0].topics);
+        }
+        return;
+      }
+
+      // Prefill topics from the most recent saved summary when available
+      if (summaries.length > 0) {
+        const latest = summaries[0];
+        if (latest.topics?.length) {
+          setTopics(latest.topics);
+        }
+        if (latest.dates?.length) {
+          setSelectedDates(latest.dates);
+        }
+      }
     } catch {
       setDates([]);
     }
@@ -203,7 +244,7 @@ export default function Generate() {
 
         {chats.length === 0 ? (
           <p className="text-sm" style={{ color: "var(--color-text-muted)" }}>
-            No chats uploaded yet. Go to Dashboard to upload.
+            No chats uploaded yet. Go to Chat Insights to upload.
           </p>
         ) : (
           <>
@@ -279,9 +320,21 @@ export default function Generate() {
                       <p className="text-sm font-semibold" style={{ color: "var(--color-text-primary)" }}>
                         {t.title}
                       </p>
-                      <p className="text-xs mt-1" style={{ color: "var(--color-text-muted)" }}>
-                        {t.summary}
-                      </p>
+                      <div className="text-sm mt-1 leading-relaxed prose-summary" style={{ color: "var(--color-text-muted)" }}>
+                        <Markdown
+                          components={{
+                            p: ({ children }) => <p className="mb-2 last:mb-0 leading-relaxed">{children}</p>,
+                            strong: ({ children }) => <strong className="font-semibold" style={{ color: "var(--color-text-primary)" }}>{children}</strong>,
+                            ul: ({ children }) => <ul className="list-disc pl-5 mb-2 space-y-1">{children}</ul>,
+                            ol: ({ children }) => <ol className="list-decimal pl-5 mb-2 space-y-1">{children}</ol>,
+                            h1: ({ children }) => <h4 className="font-semibold mt-2 mb-1" style={{ color: "var(--color-text-primary)" }}>{children}</h4>,
+                            h2: ({ children }) => <h4 className="font-semibold mt-2 mb-1" style={{ color: "var(--color-text-primary)" }}>{children}</h4>,
+                            h3: ({ children }) => <h4 className="font-semibold mt-2 mb-1" style={{ color: "var(--color-text-primary)" }}>{children}</h4>,
+                          }}
+                        >
+                          {t.summary}
+                        </Markdown>
+                      </div>
                       {t.speakers.length > 0 && (
                         <div className="flex gap-1.5 mt-2">
                           {t.speakers.map((s) => (

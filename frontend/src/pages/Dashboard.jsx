@@ -1,13 +1,16 @@
 import { useState, useEffect } from "react";
-import { Upload, Search, Trash2, MessageSquare, Sparkles } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { Trash2, MessageSquare, Sparkles } from "lucide-react";
 import FileUpload from "../components/FileUpload";
 import DateCard from "../components/DateCard";
 import ModelSelector from "../components/ModelSelector";
 import {
-  uploadChat, listChats, getChatDates, deleteChat, detectTopics, listModels,
+  uploadChat, listChats, getChatDates, deleteChat, detectTopics,
+  listModels, getChatSummaries,
 } from "../api/client";
 
 export default function Dashboard() {
+  const navigate = useNavigate();
   const [chats, setChats] = useState([]);
   const [activeChat, setActiveChat] = useState(null);
   const [dates, setDates] = useState([]);
@@ -20,6 +23,8 @@ export default function Dashboard() {
   const [isDetecting, setIsDetecting] = useState(false);
   const [error, setError] = useState("");
   const [modelsHint, setModelsHint] = useState("");
+  const [summaries, setSummaries] = useState([]);
+  const [expandedSummaryDate, setExpandedSummaryDate] = useState(null);
 
   useEffect(() => {
     loadInitialData();
@@ -64,6 +69,41 @@ export default function Dashboard() {
     }
   }
 
+  async function loadSummariesForChat(chatId) {
+    try {
+      const rows = await getChatSummaries(chatId);
+      setSummaries(rows);
+      applySummariesToTopics(rows);
+      return rows;
+    } catch {
+      setSummaries([]);
+      return [];
+    }
+  }
+
+  function applySummariesToTopics(rows) {
+    const grouped = {};
+    for (const row of rows || []) {
+      for (const d of row.dates || []) {
+        grouped[d] = row.topics || [];
+      }
+    }
+    setTopics(grouped);
+  }
+
+  function summariesForDate(date) {
+    const matches = (summaries || []).filter((s) => (s.dates || []).includes(date));
+    if (matches.length <= 1) return matches;
+    // Prefer a summary saved for this date alone over multi-date batches
+    const exact = matches.filter((s) => s.dates.length === 1 && s.dates[0] === date);
+    if (exact.length) return [exact[0]];
+    return [matches[0]];
+  }
+
+  function dateHasSummary(date) {
+    return summariesForDate(date).length > 0 || Boolean(topics[date]?.length);
+  }
+
   async function handleUpload(file) {
     setIsUploading(true);
     setError("");
@@ -74,6 +114,8 @@ export default function Dashboard() {
       setSelectedDates([]);
       setTopics({});
       setSelectedTopics([]);
+      setSummaries([]);
+      setExpandedSummaryDate(null);
       const chatList = await listChats();
       setChats(chatList);
     } catch (err) {
@@ -87,12 +129,31 @@ export default function Dashboard() {
     setSelectedDates([]);
     setTopics({});
     setSelectedTopics([]);
+    setExpandedSummaryDate(null);
+    setError("");
     try {
-      const d = await getChatDates(chatId);
+      const [d] = await Promise.all([
+        getChatDates(chatId),
+        loadSummariesForChat(chatId),
+      ]);
       setDates(d);
     } catch {
       setDates([]);
+      setSummaries([]);
     }
+  }
+
+  function handleToggleSummary(date, e) {
+    e?.stopPropagation?.();
+    setExpandedSummaryDate((prev) => (prev === date ? null : date));
+  }
+
+  function handleGenerateAudio(date, e) {
+    e?.stopPropagation?.();
+    if (!activeChat) return;
+    const params = new URLSearchParams({ chatId: String(activeChat) });
+    if (date) params.set("date", date);
+    navigate(`/generate?${params.toString()}`);
   }
 
   async function handleDeleteChat(chatId) {
@@ -101,6 +162,8 @@ export default function Dashboard() {
     if (activeChat === chatId) {
       setActiveChat(null);
       setDates([]);
+      setSummaries([]);
+      setExpandedSummaryDate(null);
     }
   }
 
@@ -121,12 +184,25 @@ export default function Dashboard() {
     setIsDetecting(true);
     setError("");
     try {
-      const result = await detectTopics(activeChat, selectedDates, selectedModel);
-      const grouped = {};
+      const result = await detectTopics(activeChat, selectedDates, selectedModel, { force: true });
+      const grouped = { ...topics };
       for (const d of selectedDates) {
         grouped[d] = result.topics;
       }
       setTopics(grouped);
+
+      await loadSummariesForChat(activeChat);
+      const chatList = await listChats();
+      setChats(chatList);
+
+      const openDate = selectedDates[0];
+      setExpandedSummaryDate(openDate);
+      requestAnimationFrame(() => {
+        document.getElementById(`date-summary-${openDate}`)?.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+        });
+      });
     } catch (err) {
       setError(err.response?.data?.detail || "Topic detection failed. Is Ollama running?");
     }
@@ -140,10 +216,10 @@ export default function Dashboard() {
     <div className="max-w-6xl mx-auto space-y-8">
       <div>
         <h2 className="text-2xl font-bold" style={{ color: "var(--color-text-primary)" }}>
-          Dashboard
+          Chat Insights
         </h2>
         <p className="text-sm mt-1" style={{ color: "var(--color-text-muted)" }}>
-          Upload a WhatsApp chat export and explore debates by date
+          Upload a WhatsApp chat export, detect discussion summaries, and jump into audio generation
         </p>
       </div>
 
@@ -162,31 +238,45 @@ export default function Dashboard() {
             Uploaded Chats
           </h3>
           <div className="flex flex-wrap gap-2">
-            {chats.map((c) => (
-              <button
-                key={c.id}
-                onClick={() => handleSelectChat(c.id)}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl border text-sm transition-colors"
-                style={{
-                  backgroundColor: activeChat === c.id ? "var(--color-bg-hover)" : "var(--color-bg-card)",
-                  borderColor: activeChat === c.id ? "var(--color-accent)" : "var(--color-border)",
-                  color: "var(--color-text-primary)",
-                }}
-              >
-                <MessageSquare size={14} />
-                {c.filename}
-                <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                  ({c.total_messages})
-                </span>
-                <span
-                  onClick={(e) => { e.stopPropagation(); handleDeleteChat(c.id); }}
-                  className="ml-1 opacity-50 hover:opacity-100 transition-opacity"
-                  style={{ color: "var(--color-danger)" }}
+            {chats.map((c) => {
+              const isActive = activeChat === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => handleSelectChat(c.id)}
+                  className="flex items-center gap-2 px-4 py-2 rounded-xl border text-sm transition-colors"
+                  style={{
+                    backgroundColor: isActive ? "var(--color-bg-hover)" : "var(--color-bg-card)",
+                    borderColor: isActive ? "var(--color-accent)" : "var(--color-border)",
+                    color: "var(--color-text-primary)",
+                  }}
                 >
-                  <Trash2 size={12} />
-                </span>
-              </button>
-            ))}
+                  <MessageSquare size={14} />
+                  {c.filename}
+                  <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+                    ({c.total_messages})
+                  </span>
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={(e) => { e.stopPropagation(); handleDeleteChat(c.id); }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleDeleteChat(c.id);
+                      }
+                    }}
+                    className="opacity-50 hover:opacity-100 transition-opacity"
+                    style={{ color: "var(--color-danger)" }}
+                    aria-label="Delete chat"
+                  >
+                    <Trash2 size={12} />
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -217,8 +307,8 @@ export default function Dashboard() {
             </div>
           </div>
 
-          <div className="flex items-end gap-4">
-            <div className="flex-1">
+          <div className="flex items-end gap-4 flex-wrap">
+            <div className="flex-1 min-w-[200px]">
               <ModelSelector
                 label="LLM Model (Ollama)"
                 value={selectedModel}
@@ -263,20 +353,61 @@ export default function Dashboard() {
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {dates.map((d) => (
-                <DateCard
-                  key={d.date}
-                  date={d.date}
-                  messageCount={d.message_count}
-                  contributors={d.contributors}
-                  isSelected={selectedDates.includes(d.date)}
-                  onToggle={() => toggleDate(d.date)}
-                  topics={topics[d.date]}
-                  selectedTopics={selectedTopics}
-                  onTopicToggle={toggleTopic}
-                />
-              ))}
+            <div className="space-y-3">
+              {(() => {
+                const renderCard = (d, { fullWidth = false } = {}) => (
+                  <DateCard
+                    key={d.date}
+                    date={d.date}
+                    messageCount={d.message_count}
+                    contributors={d.contributors}
+                    isSelected={selectedDates.includes(d.date)}
+                    onToggle={() => toggleDate(d.date)}
+                    topics={topics[d.date]}
+                    selectedTopics={selectedTopics}
+                    onTopicToggle={toggleTopic}
+                    hasSummary={dateHasSummary(d.date)}
+                    isSummaryExpanded={expandedSummaryDate === d.date}
+                    onToggleSummary={(e) => handleToggleSummary(d.date, e)}
+                    summaryRows={summariesForDate(d.date)}
+                    onGenerateAudio={(e) => handleGenerateAudio(d.date, e)}
+                    fullWidth={fullWidth}
+                  />
+                );
+
+                if (!expandedSummaryDate) {
+                  return (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
+                      {dates.map((d) => renderCard(d))}
+                    </div>
+                  );
+                }
+
+                const idx = dates.findIndex((d) => d.date === expandedSummaryDate);
+                const before = idx >= 0 ? dates.slice(0, idx) : dates;
+                const expanded = idx >= 0 ? dates[idx] : null;
+                const after = idx >= 0 ? dates.slice(idx + 1) : [];
+
+                return (
+                  <div className="space-y-3">
+                    {before.length > 0 && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
+                        {before.map((d) => renderCard(d))}
+                      </div>
+                    )}
+                    {expanded && (
+                      <div className="w-full">
+                        {renderCard(expanded, { fullWidth: true })}
+                      </div>
+                    )}
+                    {after.length > 0 && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
+                        {after.map((d) => renderCard(d))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </>
